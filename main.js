@@ -11,8 +11,8 @@
 
    How a toggle works: a tweak's CSS is a <style> element, present in the
    page only while its toggle is on, and its code (GraphFileTypes,
-   Graph3dViews) follows the toggle too. Turning it off or disabling the plugin gives every open
-   graph back to Obsidian at once.
+   Graph3dViews) follows the toggle too. Turning it off or disabling the
+   plugin gives every open graph back to Obsidian at once.
 
    Why the CSS lives here and not in .css files: Obsidian Sync copies only
    manifest.json, main.js, styles.css and data.json of a plugin (isPluginFile,
@@ -27,7 +27,7 @@
    view's own settings panel, with a button that opens it: show or hide,
    color and count per kind of file, and a list of kinds the user can edit;
    details above GRAPH_NOTE_KIND and class GraphFileTypes. The same choices
-   are on the settings page (GraphSettingTab).
+   are in the File types tab of the settings (GraphSettingTab).
 
    ## Files and checking a change
 
@@ -622,9 +622,11 @@ const CSS_GRAPH_FILE_TYPES = () => `
 }
 
 .graph-3d-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--size-4-2);
+  min-height: var(--size-4-8);
   font-size: var(--font-ui-small);
 }
 
@@ -643,14 +645,38 @@ const CSS_GRAPH_FILE_TYPES = () => `
 .graph-3d-name {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.graph-3d-row .graph-3d-edit {
+/* The edit and reset icons lie over the count and take its place while the
+   pointer is on the row, so they cost the name no width. */
+.graph-3d-actions {
+  position: absolute;
+  inset-inline-end: 0;
+  display: flex;
   opacity: 0;
 }
 
-.graph-3d-row:hover .graph-3d-edit {
+.graph-3d-row:hover .graph-3d-actions {
   opacity: 1;
+}
+
+.graph-3d-row.has-actions:hover .graph-3d-count {
+  visibility: hidden;
+}
+
+/* A touch screen has no hover: the icons stay in the row, beside the count */
+@media (hover: none) {
+  .graph-3d-actions {
+    position: static;
+    opacity: 1;
+  }
+
+  .graph-3d-row.has-actions:hover .graph-3d-count {
+    visibility: visible;
+  }
 }
 
 .graph-3d-count {
@@ -663,6 +689,7 @@ const CSS_GRAPH_FILE_TYPES = () => `
 .graph-3d-buttons {
   display: flex;
   gap: var(--size-4-2);
+  margin: var(--size-4-2) 0;
 }
 
 .graph-3d-buttons button {
@@ -695,6 +722,9 @@ const CSS_GRAPH_3D = () => `
 `;
 
 const GRAPH_CORE = corePlugin("graph", "Graph view");
+
+// A tab of the settings with no tweak of its own: GraphSettingTab draws the file types in it
+const FILE_TYPES_GROUP = { name: "File types", items: [] };
 
 const GROUPS = [
   {
@@ -733,12 +763,15 @@ const GROUPS = [
           "GPU link rendering draws all links in one call on the graphics card, for a smoother large graph.",
           "",
           "The Color groups switch turns the colors of your groups off, so every dot shows its file type (also a command).",
+          "",
+          "The same choices are in the File types tab of these settings.",
         ],
         requires: [GRAPH_CORE],
         css: CSS_GRAPH_FILE_TYPES,
       },
     ],
   },
+  FILE_TYPES_GROUP,
 ];
 
 const ITEMS = GROUPS.flatMap((group) => group.items);
@@ -755,34 +788,92 @@ const STYLE_ID_PREFIX = "obsidian-3d-graph-"; // id of a tweak's <style> = prefi
 const RESET_ALL_TEXT =
   "Every toggle goes back to its default, and so do the file types: the list, colors, hidden kinds and file size. This cannot be undone.";
 
-/* The settings tab, with the File types section of the graph's panel under
-   the tweaks: the same choices, for changing them with no graph open. */
+// The explanation on the heading of the File types tab (describeRow); its first line is the one shown
+const FILE_TYPES_DESC = [
+  "The same choices as in the graph's own panel, for the 2D and the 3D graph.",
+  "",
+  "Each type:",
+  "The toggle shows or hides it in the graph, the color is the one of its dots.",
+  "Types in the theme's own color (notes, tags, missing notes) get a color in the graph's panel.",
+  "The pencil edits a type and the bin removes it. Notes, other files, tags and missing notes are always there.",
+  "",
+  "File endings:",
+  "An ending belongs to one type: given to another, it moves there. The longest one counts, so drawio.svg goes before svg.",
+  "The ending md is always Notes. An ending no type has falls under Other files.",
+  "",
+  "Reset:",
+  "Reset in the graph's panel, or Reset all settings here, brings the common types back: added ones go, and so do your colors.",
+];
+
+/* The settings tab. Its File types tab holds the choices of the graph's own
+   panel, for changing them with no graph open; a search finds them too. */
 class GraphSettingTab extends TweaksSettingTab {
-  display() {
-    super.display();
-    this.fileTypesEl = this.containerEl.createDiv();
-    this.drawFileTypes();
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.fileTypesEl = null; // the file types; not in the page while another tab is open
   }
 
+  drawBody() {
+    super.drawBody();
+    const isSearch = this.query.trim() !== "";
+    if (!isSearch && GROUPS[this.activeGroup] !== FILE_TYPES_GROUP) return;
+    this.fileTypesEl = this.bodyEl.createDiv();
+    this.drawFileTypes();
+    // The shared part looks only at the tweaks: its "No setting matches" is wrong when a file type does
+    if (isSearch && this.fileTypesEl.hasChildNodes()) this.bodyEl.querySelector(":scope > p")?.remove();
+  }
+
+  // Also called after every change of the choices; does nothing while another tab is open
   drawFileTypes() {
     const parentEl = this.fileTypesEl;
     if (!parentEl?.isConnected) return;
     parentEl.empty();
-    if (!this.plugin.settings.graphFileTypes) return;
+    const query = this.query.trim().toLowerCase();
+    if (!this.plugin.settings.graphFileTypes) {
+      if (!query) this.addTurnOnRow(parentEl);
+      return;
+    }
     const { graphFileTypes } = this.plugin;
-    new Setting(parentEl)
-      .setName("File types")
-      .setDesc("The same choices as in the graph's own panel, for the 2D and the 3D graph.")
-      .setHeading()
-      .addButton((button) => button.setButtonText("Add file type").setCta().onClick(() => graphFileTypes.editKind(null)));
-    for (const kind of graphKindsOf(graphFileTypes.choices)) this.addKind(parentEl, kind);
-    this.addOptions(parentEl);
+    const isShown = (item) => !query || itemMatches(FILE_TYPES_GROUP, item, query);
+    const kinds = graphKindsOf(graphFileTypes.choices).filter((kind) => isShown({ name: kind.name, ...this.kindTexts(kind) }));
+    const hasSize = isShown(GRAPH_SIZE_OPTION);
+    const switches = GRAPH_SWITCHES.filter(isShown);
+    if (kinds.length === 0 && !hasSize && switches.length === 0) return;
+
+    const heading = new Setting(parentEl).setName(FILE_TYPES_GROUP.name).setHeading();
+    if (!query) {
+      this.describeRow(heading, null, FILE_TYPES_DESC);
+      heading.addButton((button) => button.setButtonText("Add file type").setCta().onClick(() => graphFileTypes.editKind(null)));
+    }
+    for (const kind of kinds) this.addKind(parentEl, kind);
+    if (hasSize) this.addSizeRow(parentEl);
+    for (const option of switches) this.addSwitchRow(parentEl, option);
+  }
+
+  addTurnOnRow(parentEl) {
+    new Setting(parentEl).setName('The toggle "File types in the graph" must be on.').addButton((button) =>
+      button.setButtonText("Turn on").onClick(async () => {
+        await this.setAndSave("graphFileTypes", true);
+        this.drawFileTypes();
+      })
+    );
+  }
+
+  /* The texts of a type's row: its endings on the line. With several, the
+     info button lists them all, since the line can be cut; what the
+     controls do is the same for every type, so FILE_TYPES_DESC says it. */
+  kindTexts({ short = "No file endings: other types have taken them.", endings }) {
+    if (endings.length === 0) return { short, desc: [short] };
+    const list = endings.map((ending) => `.${ending}`).join(" ");
+    return { short: list, desc: endings.length > 1 ? ["File endings:", list] : [list] };
   }
 
   addKind(parentEl, kind) {
     const { graphFileTypes } = this.plugin;
     const { choices } = graphFileTypes;
-    const row = new Setting(parentEl).setName(kind.name).setDesc(kind.endings.map((ending) => `.${ending}`).join(" "));
+    const row = new Setting(parentEl).setName(kind.name);
+    const { short, desc } = this.kindTexts(kind);
+    this.describeRow(row, short, desc);
     if (graphOwnKinds(choices).includes(kind)) {
       row.addExtraButton((button) => button.setIcon("pencil").setTooltip("Edit").onClick(() => graphFileTypes.editKind(kind)));
       row.addExtraButton((button) => button.setIcon("trash-2").setTooltip("Remove").onClick(() => graphFileTypes.removeKind(kind)));
@@ -798,26 +889,26 @@ class GraphSettingTab extends TweaksSettingTab {
     );
   }
 
-  addOptions(parentEl) {
+  addSizeRow(parentEl) {
     const { graphFileTypes } = this.plugin;
-    new Setting(parentEl)
-      .setName("File size")
-      .setDesc(GRAPH_SIZE_TIP)
-      .addSlider((slider) =>
-        slider
-          .setLimits(...GRAPH_SIZE_LIMITS)
-          .setValue(graphFileTypes.choices.fileSize ?? GRAPH_SIZE_DEFAULT)
-          .setDynamicTooltip()
-          .onChange((value) => graphFileTypes.change({ fileSize: value }))
-      );
-    for (const option of GRAPH_SWITCHES) {
-      new Setting(parentEl)
-        .setName(option.name)
-        .setDesc(option.tip)
-        .addToggle((toggle) =>
-          toggle.setValue(isGraphSwitchOn(option, graphFileTypes.choices)).onChange((isOn) => graphFileTypes.setSwitch(option, isOn))
-        );
-    }
+    const row = new Setting(parentEl).setName(GRAPH_SIZE_OPTION.name);
+    this.describeRow(row, GRAPH_SIZE_OPTION.tip, GRAPH_SIZE_OPTION.desc);
+    row.addSlider((slider) =>
+      slider
+        .setLimits(...GRAPH_SIZE_LIMITS)
+        .setValue(graphFileTypes.choices.fileSize ?? GRAPH_SIZE_DEFAULT)
+        .setDynamicTooltip()
+        .onChange((value) => graphFileTypes.change({ fileSize: value }))
+    );
+  }
+
+  addSwitchRow(parentEl, option) {
+    const { graphFileTypes } = this.plugin;
+    const row = new Setting(parentEl).setName(option.name);
+    this.describeRow(row, option.short ?? option.tip, option.desc);
+    row.addToggle((toggle) =>
+      toggle.setValue(isGraphSwitchOn(option, graphFileTypes.choices)).onChange((isOn) => graphFileTypes.setSwitch(option, isOn))
+    );
   }
 }
 
@@ -891,8 +982,8 @@ module.exports = class Graph3dPlugin extends Plugin {
   onunload() {
     // Gives every open graph its own setData back and removes the section and the button
     this.graphFileTypes?.setEnabled(false);
-    // Closes the 3D tabs: their view class goes with the plugin
-    this.graph3d?.setEnabled(false);
+    // The 3D tabs are left to Obsidian, which rebuilds them after an update (Graph3dViews.release)
+    this.graph3d?.release();
     for (const styleEl of this.styleEls.values()) styleEl.remove();
     this.styleEls.clear();
   }
@@ -962,6 +1053,7 @@ const GRAPH_COLLAPSED_CLASS = "is-collapsed";
    wins, so with "drawio.svg" in one kind and "svg" in another, fig.drawio.svg
    belongs to the first. color: null = the theme's own graph color, named by
    themeColor (a key of renderer.colors). hidden: hidden until shown.
+   short: the line in the settings of a type without endings.
    The first and the last three are fixed. The ones between start as
    GRAPH_COMMON_KINDS, the formats Obsidian opens itself; once the user adds,
    edits or removes one, the whole list is saved as choices.kinds. */
@@ -973,37 +1065,98 @@ const GRAPH_COMMON_KINDS = [
   { id: "media", name: "Audio and video", endings: ["mp3", "wav", "m4a", "ogg", "flac", "3gp", "opus", "mp4", "webm", "ogv", "mov", "mkv"], color: "#ff79c6" },
 ];
 const GRAPH_LAST_KINDS = [
-  { id: "other", name: "Other files", endings: [], color: "#7f848e" },
-  { id: "tag", name: "Tags", endings: [], color: null, themeColor: "fillTag" },
-  { id: "missing", name: "Missing notes", endings: [], color: null, themeColor: "fillUnresolved" },
+  { id: "other", name: "Other files", short: "Files whose ending no type has.", endings: [], color: "#7f848e" },
+  {
+    id: "tag",
+    name: "Tags",
+    short: "Shown while Tags is on in the graph's Filters.",
+    endings: [],
+    color: null,
+    themeColor: "fillTag",
+  },
+  {
+    id: "missing",
+    name: "Missing notes",
+    short: "Notes that are linked to but do not exist.",
+    endings: [],
+    color: null,
+    themeColor: "fillUnresolved",
+  },
 ];
 /* The switches of the File types section, drawn in the graph's panel and in
    the plugin's settings (2026-12-26). key: in the choices. The choice is
    saved only as a change from the default, so isInverted marks a switch that
-   is on while its choice is missing. */
+   is on while its choice is missing. tip: the tooltip in the panel, and the
+   line in the settings unless there is a shorter one (short). desc: the full
+   explanation in the settings, lines as in GROUPS. */
 const GRAPH_SWITCHES = [
   {
     key: "ignoreGroups",
     isInverted: true,
     name: "Color groups",
     tip: "Off: the colors of Groups are ignored and every dot shows its file type",
+    desc: [
+      "On: a dot found by one of the graph's Groups has the color of that group; the others have the color of their type.",
+      "",
+      "Off: the groups stay saved, but every dot shows its file type.",
+      "",
+      "Also a command: Toggle color groups, listed while a graph is open.",
+    ],
   },
-  { key: "hideStranded", isInverted: false, name: "Hide files left without links", tip: "Hides what was linked only to hidden kinds" },
+  {
+    key: "hideStranded",
+    isInverted: false,
+    name: "Hide files left without links",
+    tip: "Hides what was linked only to hidden kinds",
+    desc: [
+      "Hides a dot when every dot it was linked to is of a hidden type.",
+      "",
+      "Not hidden:",
+      "The open file, and files that never had a link: those are orphans, and the Orphans switch in the graph's Filters decides about them.",
+    ],
+  },
   {
     key: "noListHighlight",
     isInverted: true,
     name: "Highlight with file list",
+    short: "Links the pointer in the file list with the dots, both ways.",
     tip: "A folder or file under the pointer lights its dots; a dot under the pointer marks its folders",
+    desc: [
+      "Pointer in the file list:",
+      "On a folder, the dots of its files stay lit and the rest fades. On a file, that file and what it is linked to.",
+      "",
+      "Pointer on a dot:",
+      "The folders the file is in are marked in the file list, the nearest one stronger.",
+    ],
   },
   {
     key: "ownLines",
     isInverted: true,
     name: "GPU link rendering",
+    short: "Draws all links of the 2D graph at once, smoother on a large graph.",
     tip: "2D graph: draws all links in one call on the graphics card, much smoother on a large graph. Not used while Arrows is on. The 3D graph always works this way",
+    desc: [
+      "On: the graphics card draws all links of the 2D graph in one call. Off: Obsidian draws them one by one.",
+      "",
+      "Not used:",
+      "While Arrows is on in the graph's Display section, since arrows need Obsidian's own links.",
+      "",
+      "The 3D graph always works this way.",
+    ],
   },
 ];
 const GRAPH_SIZE_LIMITS = [25, 200, 5]; // min, max, step of the file size slider, in %
-const GRAPH_SIZE_TIP = "Size of the dots of files, compared with notes (100% is Obsidian's own)";
+// The texts of that slider, as in GRAPH_SWITCHES
+const GRAPH_SIZE_OPTION = {
+  name: "File size",
+  tip: "Size of the dots of files, compared with notes (100% is Obsidian's own)",
+  desc: [
+    "Makes the dots of files smaller or larger, from 25% to 200% of the size Obsidian gives them.",
+    "",
+    "Not changed:",
+    "The dots of notes, tags and missing notes.",
+  ],
+};
 const isGraphSwitchOn = ({ key, isInverted }, choices) => (choices[key] === true) !== isInverted;
 
 const GRAPH_NEW_KIND_COLOR = "#61afef";
@@ -1062,10 +1215,10 @@ function graphKindOf(path, type, choices) {
   const kindOfEnding = graphEndingsOf(choices);
   if (type === "tag") return "tag";
   if (type === "unresolved") return "missing";
-  const parts = path.slice(path.lastIndexOf("/") + 1).toLowerCase().split(".");
-  // "a.excalidraw.md": try "excalidraw.md", then "md"
-  for (let index = Math.max(1, parts.length - 2); index < parts.length; index++) {
-    const kind = kindOfEnding.get(parts.slice(index).join("."));
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  // "a.excalidraw.md": look up "excalidraw.md", then "md"
+  for (let dot = name.indexOf("."); dot !== -1; dot = name.indexOf(".", dot + 1)) {
+    const kind = kindOfEnding.get(name.slice(dot + 1));
     if (kind) return kind;
   }
   return "other";
@@ -1630,23 +1783,25 @@ class GraphFileTypesTab {
     colorEl.addEventListener("input", () => this.owner.setColor(kind, colorEl.value));
     const nameEl = rowEl.createSpan({ cls: "graph-3d-name", text: kind.name });
     if (kind.endings.length > 0) setTooltip(nameEl, kind.endings.map((ending) => `.${ending}`).join(" "));
-    if (this.shownKinds.includes(kind)) {
-      const editEl = rowEl.createDiv({ cls: "clickable-icon graph-3d-edit", attr: { "aria-label": `Edit or remove ${kind.name}` } });
+    const countEl = rowEl.createSpan({ cls: "graph-3d-count" });
+    const actionsEl = rowEl.createDiv({ cls: "graph-3d-actions" });
+    const isEditable = this.shownKinds.includes(kind);
+    if (isEditable) {
+      const editEl = actionsEl.createDiv({ cls: "clickable-icon", attr: { "aria-label": `Edit or remove ${kind.name}` } });
       setIcon(editEl, "pencil");
       editEl.addEventListener("click", () => this.owner.editKind(kind));
     }
-    const resetEl = rowEl.createDiv({ cls: "clickable-icon", attr: { "aria-label": "Default color" } });
+    const resetEl = actionsEl.createDiv({ cls: "clickable-icon", attr: { "aria-label": "Default color" } });
     setIcon(resetEl, "rotate-ccw");
     resetEl.addEventListener("click", () => this.owner.setColor(kind, null));
-    const countEl = rowEl.createSpan({ cls: "graph-3d-count" });
-    this.rows.set(kind.id, { rowEl, eyeEl, colorEl, resetEl, countEl });
+    this.rows.set(kind.id, { rowEl, eyeEl, colorEl, resetEl, countEl, isEditable });
   }
 
   // Under the rows: size of files, the switches, three shortcuts
   addOptions(parentEl) {
     new Setting(parentEl)
-      .setName("File size")
-      .setTooltip(GRAPH_SIZE_TIP)
+      .setName(GRAPH_SIZE_OPTION.name)
+      .setTooltip(GRAPH_SIZE_OPTION.tip)
       .setClass("mod-slider")
       .addSlider((slider) => {
         this.sizeSlider = slider;
@@ -1681,7 +1836,9 @@ class GraphFileTypesTab {
       row.eyeEl.setAttribute("aria-label", hidden ? `Show ${kind.name}` : `Hide ${kind.name}`);
       const color = graphKindColor(kind, choices) ?? graphHexOf(this.renderer.colors?.[kind.themeColor]);
       if (row.colorEl.value !== color) row.colorEl.value = color;
-      row.resetEl.style.display = choices.colors?.[kind.id] ? "" : "none";
+      const hasOwnColor = Boolean(choices.colors?.[kind.id]);
+      row.resetEl.style.display = hasOwnColor ? "" : "none";
+      row.rowEl.classList.toggle("has-actions", row.isEditable || hasOwnColor);
       row.countEl.setText(String(counts[kind.id]));
       row.rowEl.classList.toggle("is-off", hidden || counts[kind.id] === 0);
     }
@@ -1709,12 +1866,12 @@ class GraphKindModal extends Modal {
     const { contentEl, draft } = this;
     this.titleEl.setText(this.kind ? `Edit ${this.kind.name}` : "Add a file type");
     new Setting(contentEl).setName("Name").addText((text) =>
-      text.setPlaceholder("CAD drawings").setValue(draft.name).onChange((value) => (draft.name = value))
+      text.setPlaceholder("Spreadsheets").setValue(draft.name).onChange((value) => (draft.name = value))
     );
     new Setting(contentEl)
       .setName("File endings")
       .setDesc("Separated by commas. An ending another type has moves to this one.")
-      .addText((text) => text.setPlaceholder("dwg, dxf").setValue(draft.endings).onChange((value) => (draft.endings = value)));
+      .addText((text) => text.setPlaceholder("xlsx, csv").setValue(draft.endings).onChange((value) => (draft.endings = value)));
     new Setting(contentEl).setName("Color").addColorPicker((picker) => picker.setValue(draft.color).onChange((value) => (draft.color = value)));
     contentEl.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing && event.target instanceof HTMLInputElement) this.save();
@@ -1887,7 +2044,9 @@ class GraphFileTypes {
 
   // Open the window that adds a kind (null) or edits or removes one
   editKind(kind) {
-    new GraphKindModal(this.plugin.app, kind, {
+    // The window saves its color as the kind's own, so it starts from the one shown, picked on the row or not
+    const shown = kind && { ...kind, color: graphKindColor(kind, this.choices) };
+    new GraphKindModal(this.plugin.app, shown, {
       onSave: (saved) => this.saveKind(saved),
       onRemove: () => this.removeKind(kind),
     }).open();
@@ -1929,9 +2088,10 @@ class GraphFileTypes {
    its engine a Graph3dRenderer, which answers the same calls as the 2D
    renderer. So every feature and setting of the 2D graph is Obsidian's own
    code and works here too; the settings are shared with the 2D graph, except
-   the zoom. These are internal classes (read in the 1.15.1 app.js, same calls
-   in 1.16.2): coreGraphParts() checks them, and a tab that cannot be built
-   shows a message instead.
+   the zoom, and SharedGraphOptions keeps the open graphs in step. These are
+   internal classes (read in the 1.15.1 app.js, same calls in 1.16.2):
+   coreGraphParts() checks them, and a tab that cannot be built shows a
+   message instead.
 
    Kept smooth by four choices:
    - the layout runs in a worker (graph3dWorker), never on the page's thread;
@@ -1944,7 +2104,8 @@ class GraphFileTypes {
    The parts: graph3dWorker (layout), Graph3dNode, Graph3dCamera,
    Graph3dPainter (WebGL), Graph3dLabels (names, on a 2D canvas above),
    Graph3dPointer (mouse and touch), Graph3dRenderer (joins them and answers
-   the engine), Graph3dViews (view types, commands, buttons). */
+   the engine), SharedGraphOptions (one set of options for all global
+   graphs), Graph3dViews (view types, commands, buttons). */
 
 /* The layout, run in a worker. It is written as one function because its
    source text is what the worker gets (Graph3dRenderer.startWorker): it may
@@ -1953,7 +2114,7 @@ class GraphFileTypes {
 
    The forces are the ones of Obsidian's own layout (sim.js, 1.15.1, d3-force)
    with a third axis: a pull to the center on each axis, links as springs,
-   repulsion by 1/distance, and dots kept COLLIDE_RADIUS apart. Distant dots
+   repulsion by 1/distance, and dots kept COLLIDE_DISTANCE apart. Distant dots
    repel as one group (Barnes-Hut), found through an octree. */
 function graph3dWorker(scope) {
   const TICK_MS = 1000 / 60;
@@ -2333,7 +2494,9 @@ class Graph3dNode {
     this.index = -1; // its place in the arrays and textures
     this.forward = Object.create(null); // id -> link that starts here
     this.reverse = Object.create(null); // id -> link that ends here
+    this.linkCount = 0; // how many dots it is linked to
     this.labelOpacity = 0;
+    this.labelWidth = null; // of its name, in font sizes; measured when first shown
   }
 
   getSize() {
@@ -2658,7 +2821,12 @@ class Graph3dPainter {
     // alpha: false, since dots fade towards the background's color, not to transparent
     this.gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
     if (!this.gl) throw new Error("WebGL2 is not available");
-    this.buildPrograms();
+    try {
+      this.buildPrograms();
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
     this.dotCount = 0;
     this.textureRows = 0;
     this.lineCount = 0;
@@ -2691,6 +2859,9 @@ class Graph3dPainter {
       }
     }
     gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(`3D graph shader program: ${gl.getProgramInfoLog(program)}`);
+    }
     const locations = new Map();
     const at = (name) => {
       if (!locations.has(name)) locations.set(name, gl.getUniformLocation(program, name));
@@ -2845,7 +3016,6 @@ class Graph3dLabels {
      look: { ms, textColor, background, isLit(node), fade } */
   draw(nodes, places, renderer, look) {
     const { context, canvas } = this;
-    const { camera } = renderer;
     const focus = renderer.getHighlightNode();
     const candidates = this.findCandidates(nodes, places, renderer, look);
     if (!this.isEmpty) context.clearRect(0, 0, canvas.width, canvas.height);
@@ -2885,7 +3055,7 @@ class Graph3dLabels {
       context.fillText(text, x, top);
     }
     context.globalAlpha = 1;
-    return isFading && camera.width > 1;
+    return isFading;
   }
 
   textOf(node, isWhole) {
@@ -2945,7 +3115,7 @@ class Graph3dPointer {
     this.renderer = renderer;
     this.canvas = canvas;
     this.lastEvent = null; // the last mouse position over the canvas, or null
-    this.press = null; // the button held: { mode, node, x, y, time, hasMoved }
+    this.press = null; // the button held: { mode, node, button, x, y, time, hasMoved, speed }
     this.touches = new Map(); // pointer id -> its last event
     const listen = (name, handler, options) => canvas.addEventListener(name, handler, options);
     // As in Obsidian's renderer: a press must not take the focus, or the arrow keys stop working
@@ -2995,7 +3165,7 @@ class Graph3dPointer {
     const isMove = event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey;
     let mode = isMove ? "pan" : "turn";
     if (node) mode = event.button === 0 && !event.shiftKey ? "hold" : "none";
-    this.press = { mode, node, button: event.button, x: event.clientX, y: event.clientY, time: event.timeStamp, hasMoved: false };
+    this.press = { mode, node, button: event.button, x: event.clientX, y: event.clientY, time: event.timeStamp, hasMoved: false, speed: null };
     this.renderer.camera.spin = [0, 0];
   }
 
@@ -3071,6 +3241,11 @@ class Graph3dPointer {
   onCancel(event) {
     this.touches.delete(event.pointerId);
     this.endHold();
+    this.dropPress();
+  }
+
+  // Forget the button held; what it does until it is let go does not count
+  dropPress() {
     this.press = null;
     this.setGrabbing(false);
   }
@@ -3139,7 +3314,7 @@ class Graph3dRenderer {
     this.colors = {};
     this.background = 0; // 0xrrggbb
     this.keyboardActions = {}; // set by the engine while a key is down
-    this.targetScale = 1; // the engine saves it as the 2D zoom; ours never changes
+    this.targetScale = 1; // the 2D zoom, which the engine watches; the 3D graph never changes it
     this.nodeScale = 1;
     this.fNodeSizeMult = 1;
     this.fLineSizeMult = 1;
@@ -3157,20 +3332,38 @@ class Graph3dRenderer {
     this.goals = null; // 3 per dot: where the layout last put it
     this.looks = new Uint8Array(0); // 4 per dot: color, and 255 while it is lit
     this.generation = 0; // number of the last graph sent to the layout
+    this.sentNodes = new Map(); // generation -> its nodes, in the order sent; dropped once a newer one answers
     this.haveLinksChanged = true;
     this.haveLooksChanged = true;
     this.havePlacesChanged = true;
+    this.painterNeedsPlaces = false; // places or sizes changed since the graphics card got them
     this.litNodes = null; // lit from the file list
     this.focusNode = null; // the dot the fade is about; stays while it fades out
     this.litSet = null; // every lit dot, or null for all
+    this.litAbout = null; // the dot or file list set litSet was made for; null: make it again
     this.fade = 0; // 0: all dots clear, 1: only the lit ones
     this.isFollowing = true; // the camera keeps the whole graph in view until it is used
     this.bounds = { center: [0, 0, 0], radius: 1000 };
-    this.boundsAge = Infinity; // frames since they were measured
+    this.boundsAge = Infinity; // frames with moving dots since they were measured
+    this.hasBeenSeen = false; // the camera has gone to the graph once
     this.frame = null; // { win, id } of the frame asked for
     this.lastTime = 0;
 
     this.camera = new Graph3dCamera();
+    this.painter = null;
+    this.worker = null;
+    this.pointer = null;
+    this.resizeObserver = null;
+    try {
+      this.start();
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
+  }
+
+  start() {
+    const { containerEl } = this;
     this.buildCanvases();
     this.startWorker();
     this.pointer = new Graph3dPointer(this, this.canvas);
@@ -3215,6 +3408,7 @@ class Graph3dRenderer {
 
   // The engine's graph: { nodes: { id: { type, links, color? } }, weights? }
   setData({ nodes: wanted, weights }) {
+    if (this.destroyed) return; // a time-lapse goes on for a moment after its tab closed
     const hasNewShape = this.hasNewShape(wanted);
     if (hasNewShape) this.rebuild(wanted);
     for (const node of this.nodes) {
@@ -3266,6 +3460,10 @@ class Graph3dRenderer {
     if (this.dragNode && !isThere(this.dragNode)) this.releaseNode();
     if (this.highlightNode && !isThere(this.highlightNode)) this.setHovered(null);
     if (!isThere(this.focusNode)) this.focusNode = null;
+    // Nor pressed: its old number now belongs to another dot
+    const { pointer } = this;
+    if (pointer.press?.node && !isThere(pointer.press.node)) pointer.dropPress();
+    this.litAbout = null; // a lit dot can have other neighbours now
   }
 
   /* Give every dot its place in the arrays and start the layout on the new
@@ -3308,6 +3506,8 @@ class Graph3dRenderer {
     this.boundsAge = Infinity;
     const links = this.pairsOf(this.links);
     this.worker.postMessage({ type: "graph", generation: this.generation, previous, starts, links });
+    this.sentNodes.set(this.generation, nodes);
+    if (this.dragNode) this.sendHold(); // a new graph makes the layout let go of it
   }
 
   // Beside the dots it is linked to and that have a place already; null when there is none
@@ -3360,8 +3560,11 @@ class Graph3dRenderer {
   }
 
   changed() {
-    if (this.frame || this.destroyed || this.camera.width <= 1) return;
+    if (this.destroyed || this.camera.width <= 1) return;
     const win = windowOf(this.containerEl);
+    if (this.frame?.win === win) return;
+    // Asked from the window the tab was in before; if that one is closed, the frame never comes
+    this.frame?.win.cancelAnimationFrame(this.frame.id);
     this.frame = { win, id: win.requestAnimationFrame((time) => this.onFrame(time)) };
   }
 
@@ -3388,6 +3591,7 @@ class Graph3dRenderer {
     // The canvas turns any CSS color into bytes: rgb(), color(srgb ...), names
     const read = (color, opacity) => {
       probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = "transparent"; // an empty or unknown color leaves fillStyle as it was
       probe.fillStyle = color;
       probe.fillRect(0, 0, 1, 1);
       const [red, green, blue, alpha] = probe.getImageData(0, 0, 1, 1).data;
@@ -3430,9 +3634,10 @@ class Graph3dRenderer {
     this.destroyed = true;
     this.frame?.win.cancelAnimationFrame(this.frame.id);
     this.frame = null;
-    this.resizeObserver.disconnect();
-    this.worker.terminate();
-    this.painter.destroy();
+    // The last three are missing when the constructor failed half-way
+    this.resizeObserver?.disconnect();
+    this.worker?.terminate();
+    this.painter?.destroy();
     this.px = null;
   }
 
@@ -3506,7 +3711,13 @@ class Graph3dRenderer {
     this.places.set(place, node.index * 4);
     this.goals.set(place, node.index * 3);
     this.havePlacesChanged = true;
-    this.worker.postMessage({ type: "hold", held: { index: node.index, x: place[0], y: place[1], z: place[2] } });
+    this.sendHold();
+  }
+
+  // Tell the layout which dot is held, and where
+  sendHold() {
+    const [x, y, z] = this.placeOf(this.dragNode);
+    this.worker.postMessage({ type: "hold", held: { index: this.dragNode.index, x, y, z } });
   }
 
   releaseNode() {
@@ -3519,14 +3730,30 @@ class Graph3dRenderer {
 
   // The layout's next step
   takePositions({ generation, positions }) {
+    // The layout answers in order: nothing older than this comes any more
+    for (const sent of this.sentNodes.keys()) {
+      if (sent < generation) this.sentNodes.delete(sent);
+    }
     if (generation === this.generation) {
       const old = this.goals;
       this.goals = positions;
-      if (this.dragNode) this.goals.set(this.placeOf(this.dragNode), this.dragNode.index * 3);
-      this.havePlacesChanged = true;
       if (old?.length === positions.length) this.worker.postMessage({ type: "buffer", positions: old }, [old.buffer]);
-      this.changed();
+    } else {
+      this.takeLatePositions(this.sentNodes.get(generation), positions);
     }
+    if (this.dragNode) this.goals.set(this.placeOf(this.dragNode), this.dragNode.index * 3);
+    this.havePlacesChanged = true;
+    this.changed();
+  }
+
+  /* A step made before the layout got the newest graph, for the dots that
+     are still there. In a time-lapse, where links are added faster than
+     a step is made, every step comes late. */
+  takeLatePositions(sentNodes, positions) {
+    sentNodes.forEach((node, sentIndex) => {
+      if (this.nodeLookup[node.id] !== node) return;
+      this.goals.set(positions.subarray(sentIndex * 3, sentIndex * 3 + 3), node.index * 3);
+    });
   }
 
   onFrame(time) {
@@ -3538,13 +3765,13 @@ class Graph3dRenderer {
 
   // Draw one frame; true while something still moves
   draw(time) {
-    if (this.destroyed || this.camera.width <= 1 || this.nodes === undefined || !this.pointer) return false;
+    if (this.destroyed || this.camera.width <= 1) return false;
     // After a rest, or a long stop, go on as if one frame had passed
     const ms = this.lastTime === 0 ? 16 : Math.max(1, Math.min(50, time - this.lastTime));
     this.lastTime = time;
     const areKeysDown = this.applyKeys(ms);
     const areDotsMoving = this.glideDots(ms);
-    if (this.isFollowing) this.follow();
+    this.followDots();
     const isCameraMoving = this.camera.advance(ms);
     this.nodeScale = Math.sqrt(1 / Math.max(1 / 128, Math.min(8, this.camera.scale))); // Obsidian's: dots shrink slower than the graph
     this.updateHover();
@@ -3611,12 +3838,14 @@ class Graph3dRenderer {
     return this.havePlacesChanged;
   }
 
-  // Keep the whole graph in view; its size is measured only every few frames
-  follow() {
+  /* While dots move, measure the graph every few frames: the depth fade
+     needs its size. While following, also keep all of it in view. */
+  followDots() {
     const isFirst = this.boundsAge === Infinity;
     if (this.boundsAge < 12 || this.nodes.length === 0) return;
     this.bounds = graph3dBounds(this.places, this.nodes.length);
     this.boundsAge = 0;
+    if (!this.isFollowing) return;
     this.camera.fit(this.bounds);
     if (isFirst && !this.hasBeenSeen) this.camera.jumpToGoal();
     this.hasBeenSeen = true;
@@ -3720,9 +3949,25 @@ function graph3dViewClass({ CoreView, engineField }, type) {
       this.renderer.destroy();
       this.contentEl.empty();
       this.renderer = new Graph3dRenderer(this.contentEl);
+      try {
+        this.buildEngine(Engine);
+      } catch (error) {
+        this.renderer.destroy(); // Obsidian never gets this view, so it cannot close it
+        throw error;
+      }
+    }
+
+    buildEngine(Engine) {
       const engine = new Engine(this.app, this, this.renderer);
       this[engineField] = engine;
-      // The settings are shared with the 2D graph, its zoom is not: hand back the saved one
+      if (type === "graph") this.keepSavedZoom(engine);
+      this.addButtons(engine.controlsEl);
+    }
+
+    /* The global graphs save their options in one place, the 2D zoom with
+       them: the 3D graph hands back the zoom that is saved there. A local
+       graph's options are its tab's own, so there is nothing to keep. */
+    keepSavedZoom(engine) {
       const ownOptions = engine.getOptions;
       engine.getOptions = () => {
         const options = ownOptions.call(engine);
@@ -3731,7 +3976,6 @@ function graph3dViewClass({ CoreView, engineField }, type) {
         else delete options.scale;
         return options;
       };
-      this.addButtons(engine.controlsEl);
     }
 
     addButtons(controlsEl) {
@@ -3756,19 +4000,35 @@ function graph3dViewClass({ CoreView, engineField }, type) {
       return GRAPH3D_TYPES[type];
     }
 
+    // Only the first letter gets small: a local graph's title holds the note's name
     getDisplayText() {
-      return `3D ${super.getDisplayText().toLowerCase()}`;
+      const title = super.getDisplayText();
+      return `3D ${title.charAt(0).toLowerCase()}${title.slice(1)}`;
     }
   };
 }
 
-// Shown instead of a 3D graph that cannot be built
+/* Shown instead of a 3D graph that cannot be built, or while the tweak is
+   off. It keeps the tab's state, so the graph can come back in its place. */
 class Graph3dMessageView extends ItemView {
-  constructor(leaf, viewType, message) {
+  // isWaiting: true when turning the tweak on brings the graph
+  constructor(leaf, viewType, message, isWaiting = false) {
     super(leaf);
     this.viewType = viewType;
     this.message = message;
+    this.isWaiting = isWaiting;
+    this.state = {};
     this.icon = GRAPH3D_ICON;
+    // Obsidian's own constructor asked for the type before it was known (1.15.1 app.js)
+    this.containerEl.setAttribute("data-type", viewType);
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  async setState(state) {
+    this.state = state;
   }
 
   getViewType() {
@@ -3784,10 +4044,152 @@ class Graph3dMessageView extends ItemView {
   }
 }
 
+/* One set of options for all open global graphs, 2D and 3D (2026-12-26: a color group just added disappeared from graph.json).
+
+   Obsidian's global graph reads the core plugin's options once, when its
+   tab opens, and at every change writes all of its own over them (the
+   view's onOptionsChange, 1.15.1 and 1.16.2 app.js). With two of them open,
+   the one with older options undoes what was changed in the other; a 2D
+   zoom is enough for that. So onOptionsChange of each open global graph is
+   covered by save(): only what was changed in that tab goes into the shared
+   options, and the other tabs load it at once.
+
+   At every save, not when a tab becomes active: two graphs side by side are
+   both on screen, and a tab saves without being active (its engine looks at
+   the zoom every 2 s). A tab that has loaded something asks for a save of
+   its own 100 ms later; it has changed nothing itself, so nothing is
+   written. A change not saved yet stays when the tab loads the others.
+
+   The zoom and which parts of the panel are open stay each tab's own. With
+   one global graph open, Obsidian's own method does the saving. */
+class SharedGraphOptions {
+  constructor(app) {
+    this.app = app;
+    /* View -> { known, save }. known: its options when it last loaded or
+       saved, so what differs from them was changed in that tab. */
+    this.tabs = new Map();
+  }
+
+  // The core Graph view plugin, which holds the shared options and writes graph.json
+  get core() {
+    return this.app.internalPlugins?.getPluginById?.("graph")?.instance;
+  }
+
+  // Whether a view has every internal field this class uses
+  static fits(view) {
+    return (
+      view?._loaded === true &&
+      typeof view.onOptionsChange === "function" &&
+      typeof view.dataEngine?.getOptions === "function" &&
+      typeof view.dataEngine.setOptions === "function"
+    );
+  }
+
+  start() {
+    this.findGraphs();
+    if (this.tabs.size < 2) return;
+    // They saved without us until now: what was saved last counts
+    for (const [view, tab] of this.tabs) tab.known = view.dataEngine.getOptions();
+    this.loadInTabs();
+  }
+
+  stop() {
+    for (const [view, tab] of this.tabs) {
+      view.dataEngine.onOptionsChange?.run?.(); // a save still waiting is done now
+      if (view.onOptionsChange === tab.save) delete view.onOptionsChange;
+    }
+    this.tabs.clear();
+  }
+
+  // Take up global graphs opened since the last look, let go of closed ones
+  findGraphs() {
+    for (const view of [...this.tabs.keys()]) {
+      if (view._loaded) continue;
+      delete view.onOptionsChange;
+      this.tabs.delete(view);
+    }
+    const shared = this.core?.options;
+    if (!shared || typeof this.core.saveOptions !== "function") return;
+    for (const type of ["graph", GRAPH3D_TYPES.graph]) {
+      for (const { view } of this.app.workspace.getLeavesOfType(type)) {
+        if (this.tabs.has(view) || !SharedGraphOptions.fits(view)) continue;
+        // It has just loaded the shared options; a difference is its own change (a bookmarked graph)
+        const known = { ...view.dataEngine.getOptions(), ...shared };
+        const save = () => this.save(view);
+        this.tabs.set(view, { known, save });
+        view.onOptionsChange = save; // covers the class's own method on this view only
+      }
+    }
+  }
+
+  // Called by a tab's engine when its options changed, or may have
+  save(view) {
+    if (!view._loaded) return; // as in Obsidian's own: a closed tab saves nothing
+    this.findGraphs(); // before the shared options change, so a new tab is compared with what it loaded
+    const { core } = this;
+    const tab = this.tabs.get(view);
+    const own = view.dataEngine.getOptions();
+    if (this.tabs.size < 2) {
+      Object.getPrototypeOf(view).onOptionsChange.call(view);
+      tab.known = own;
+      return;
+    }
+    const changed = changedGraphOptions(own, tab.known);
+    if (changed.length === 0) return;
+    core.options = mergedGraphOptions(own, changed, core.options);
+    core.saveOptions();
+    tab.known = own;
+    this.loadInTabs();
+  }
+
+  // Give every tab the shared options it does not have yet
+  loadInTabs() {
+    const shared = this.core.options;
+    for (const [view, tab] of this.tabs) {
+      const { dataEngine } = view;
+      const names = newGraphOptions(dataEngine.getOptions(), tab.known, shared);
+      if (names.length === 0) continue;
+      dataEngine.setOptions(Object.fromEntries(names.map((name) => [name, shared[name]])));
+      // Read back: a slider rounds what it is given
+      const loaded = dataEngine.getOptions();
+      for (const name of names) tab.known[name] = loaded[name];
+    }
+  }
+}
+
+// What stays each tab's own: the zoom, and which parts of the panel are open
+const isGraphTabOption = (name) => name === "scale" || name === "close" || name.startsWith("collapse-");
+
+// Options are numbers, texts, switches, and the list of color groups
+const isSameGraphOption = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+
+// The names of the options a tab changed since `known`
+const changedGraphOptions = (own, known) => Object.keys(own).filter((name) => !isSameGraphOption(own[name], known[name]));
+
+/* The shared options with a tab's changes in them. Only names the tab has,
+   as when Obsidian saves: anything else in the old ones goes. */
+function mergedGraphOptions(own, changed, shared) {
+  const isOwn = (name) => changed.includes(name) || !Object.hasOwn(shared, name);
+  return Object.fromEntries(Object.keys(own).map((name) => [name, isOwn(name) ? own[name] : shared[name]]));
+}
+
+// The names of the shared options a tab has to load: not its own kind, not equal, and not changed there meanwhile
+function newGraphOptions(own, known, shared) {
+  const changed = changedGraphOptions(own, known);
+  return Object.keys(own).filter(
+    (name) =>
+      !isGraphTabOption(name) &&
+      Object.hasOwn(shared, name) &&
+      !isSameGraphOption(own[name], shared[name]) &&
+      !changed.includes(name)
+  );
+}
+
 // The 3D graph as a tweak: its view types, commands, ribbon button, and the button in every 2D graph
 class Graph3dViews {
   constructor(plugin) {
     this.plugin = plugin;
+    this.sharedOptions = new SharedGraphOptions(plugin.app);
     this.isOn = false;
     this.viewClasses = new Map(); // Obsidian's type -> our class, built at the first use
     this.layoutRef = null;
@@ -3799,7 +4201,11 @@ class Graph3dViews {
       id: "open-3d",
       name: "Open 3D graph",
       icon: GRAPH3D_ICON,
-      checkCallback: (checking) => this.isOn && (checking || void this.open(false) || true),
+      checkCallback: (checking) => {
+        if (!this.isOn) return false;
+        if (!checking) this.open(false);
+        return true;
+      },
     });
     plugin.addCommand({
       id: "open-3d-local",
@@ -3815,6 +4221,10 @@ class Graph3dViews {
   }
 
   createView(leaf, type) {
+    // From the settings, not isOn: Obsidian restores the tabs before setEnabled() is called
+    if (!this.plugin.settings.graph3d) {
+      return new Graph3dMessageView(leaf, GRAPH3D_TYPES[type], "The 3D graph is turned off in Settings > 3D Graph.", true);
+    }
     try {
       if (!this.viewClasses.has(type)) {
         const parts = coreGraphParts(this.plugin.app, type, leaf);
@@ -3830,18 +4240,47 @@ class Graph3dViews {
 
   setEnabled(isOn) {
     if (isOn === this.isOn) return;
-    this.isOn = isOn;
-    const { app } = this.plugin;
-    if (isOn) {
-      this.ribbonEl = this.plugin.addRibbonIcon(GRAPH3D_ICON, "Open 3D graph", (event) => this.open(Keymap.isModEvent(event)));
-      this.layoutRef = app.workspace.on("layout-change", () => this.addButtons());
-      this.addButtons();
+    const { workspace } = this.plugin.app;
+    if (!isOn) {
+      this.release();
+      for (const viewType of Object.values(GRAPH3D_TYPES)) workspace.detachLeavesOfType(viewType);
       return;
     }
+    this.isOn = true;
+    this.ribbonEl = this.plugin.addRibbonIcon(GRAPH3D_ICON, "Open 3D graph", (event) => this.open(Keymap.isModEvent(event)));
+    this.layoutRef = workspace.on("layout-change", () => this.findGraphs());
+    this.addButtons();
+    this.sharedOptions.start();
+    this.rebuildWaitingTabs();
+  }
+
+  /* Undo everything but the 3D tabs. When the plugin unloads they are
+     Obsidian's to handle (1.15.1 and 1.16.2 app.js): as the view types go,
+     it closes each view, which destroys its renderer, and puts a placeholder
+     with the same state in the tab; when the types are back, after an
+     update, it builds the views again. When the user disabled the plugin, it
+     closes the tabs. */
+  release() {
+    if (!this.isOn) return;
+    this.isOn = false;
     this.ribbonEl.remove();
-    app.workspace.offref(this.layoutRef);
+    this.plugin.app.workspace.offref(this.layoutRef);
+    this.sharedOptions.stop();
     for (const buttonEl of this.buttons()) buttonEl.remove();
-    for (const viewType of Object.values(GRAPH3D_TYPES)) app.workspace.detachLeavesOfType(viewType);
+  }
+
+  findGraphs() {
+    this.addButtons();
+    this.sharedOptions.findGraphs();
+  }
+
+  // Tabs restored while the tweak was off show a message; now they can be graphs
+  rebuildWaitingTabs() {
+    const { workspace } = this.plugin.app;
+    for (const leaf of Object.values(GRAPH3D_TYPES).flatMap((type) => workspace.getLeavesOfType(type))) {
+      // rebuildView is internal (1.15.1 app.js); without it the message stays until the tab is opened again
+      if (leaf.view.isWaiting) leaf.rebuildView?.();
+    }
   }
 
   // where: false for the current tab, or what Keymap.isModEvent says
@@ -3856,8 +4295,13 @@ class Graph3dViews {
     await workspace.getLeaf("split", "vertical").setViewState({ type: GRAPH3D_TYPES.localgraph, active: true, group, state: { file: file.path } });
   }
 
+  // Through the tabs, not the document: a popout window has its own
   buttons() {
-    return [...document.querySelectorAll(".graph-3d-open")];
+    const { workspace } = this.plugin.app;
+    return Object.keys(GRAPH3D_TYPES)
+      .flatMap((type) => workspace.getLeavesOfType(type))
+      .map(({ view }) => graphEngineOf(view)?.controlsEl?.querySelector(".graph-3d-open"))
+      .filter(Boolean);
   }
 
   // A "3D" button in the panel of each open 2D graph
