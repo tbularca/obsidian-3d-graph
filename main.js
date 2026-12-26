@@ -2265,10 +2265,20 @@ const GRAPH3D_FADED = 0.12; // what stays of a dot or link that is not lit
 const GRAPH3D_FAR_FADE = 0.7; // how much of the color the farthest dots lose, as depth cue
 const GRAPH3D_LINE_OPACITY = 0.5; // links overlap much more in depth than on a plane
 const GRAPH3D_MAX_LABELS = 70;
-const GRAPH3D_LABEL_PX = 13;
+// The font of the names in Obsidian's 2D graph (GraphNode.getTextStyle, 1.15.1 app.js), not the theme's
+const GRAPH3D_LABEL_FONT =
+  'ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Inter", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Microsoft YaHei Light", sans-serif';
 const GRAPH3D_LABEL_LETTERS = 36; // a longer name is cut, except on the hovered dot
 const GRAPH3D_FIT_SHARE = 0.96; // "fit" shows this share of the dots; a few far orphans do not count
 const GRAPH3D_REST = 0.05; // units: a glide shorter than this is over
+
+/* Height of a name in the canvas's pixels, by the 2D graph's own numbers:
+   14 and a quarter of the dot's size, growing with the zoom; the hovered one
+   never gets smaller than that. scale: canvas pixels per unit at the dot. */
+function graph3dLabelSize(dotSize, scale, isFocus) {
+  const zoom = Math.sqrt(scale);
+  return (14 + dotSize / 4) * (isFocus ? Math.max(1, zoom) : zoom);
+}
 
 // The part of the way covered in `ms`, for a move that covers 63% of it every `slowness` ms
 const glideShare = (ms, slowness) => 1 - Math.exp(-ms / slowness);
@@ -2832,7 +2842,7 @@ class Graph3dLabels {
   }
 
   /* Draw the names for this frame; true while one is still fading.
-     look: { ms, pixelRatio, font, textColor, background, isLit(node), fade } */
+     look: { ms, textColor, background, isLit(node), fade } */
   draw(nodes, places, renderer, look) {
     const { context, canvas } = this;
     const { camera } = renderer;
@@ -2847,16 +2857,16 @@ class Graph3dLabels {
     context.textAlign = "center";
     context.textBaseline = "top";
     context.lineJoin = "round";
-    for (const { node, x, y, radius, wanted } of candidates) {
+    for (const { node, x, y, radius, scale, wanted } of candidates) {
       const isFocus = node === focus;
-      const size = (GRAPH3D_LABEL_PX + (isFocus ? 2 : 0)) * look.pixelRatio;
+      const size = graph3dLabelSize(node.getSize(), scale, isFocus);
       const text = this.textOf(node, isFocus);
-      context.font = `${size}px ${look.font}`; // normal weight also on the hovered dot, as in the 2D graph
+      context.font = `${size}px ${GRAPH3D_LABEL_FONT}`;
       // Measured once and kept in font sizes; the hovered dot's uncut name is measured each time
       if (!isFocus) node.labelWidth ??= context.measureText(text).width / size;
       const width = isFocus ? context.measureText(text).width : node.labelWidth * size;
       const half = width / 2 + 4;
-      const top = y + radius + 4 * look.pixelRatio;
+      const top = y + radius + 5;
       const box = [x - half, top, x + half, top + size * 1.2];
       const isFree = isFocus || !taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
       const aim = isFree && wanted > 0 && taken.length < GRAPH3D_MAX_LABELS ? wanted : 0;
@@ -2868,7 +2878,7 @@ class Graph3dLabels {
       this.isEmpty = false;
       context.globalAlpha = node.labelOpacity;
       // A rim in the background's color keeps the name readable over links
-      context.lineWidth = 3 * look.pixelRatio;
+      context.lineWidth = 3;
       context.strokeStyle = look.background;
       context.strokeText(text, x, top);
       context.fillStyle = look.textColor;
@@ -2894,7 +2904,7 @@ class Graph3dLabels {
     const focus = renderer.getHighlightNode();
     const near = Math.max(distance * 0.02, 1);
     // The depth where a name starts to show: farther dots are skipped without more math
-    const farthest = (focal / look.pixelRatio) * Math.pow(2, 1 - renderer.fTextShowMult);
+    const farthest = focal * Math.pow(2, 1 - renderer.fTextShowMult);
     const found = [];
     for (const node of nodes) {
       const at = node.index * 4;
@@ -2909,7 +2919,7 @@ class Graph3dLabels {
       const x = width / 2 + (dx * right[0] + dy * right[1] + dz * right[2]) * scale;
       const y = height / 2 - (dx * up[0] + dy * up[1] + dz * up[2]) * scale;
       const isOutside = x < -100 || y < -100 || x > width + 100 || y > height + 100;
-      let wanted = Math.max(0, Math.min(1, Math.log2(scale / look.pixelRatio) + 1 - renderer.fTextShowMult));
+      let wanted = Math.max(0, Math.min(1, Math.log2(scale) + 1 - renderer.fTextShowMult));
       if (node === focus) wanted = 1;
       else if (!isLit) wanted *= 1 - look.fade * (1 - GRAPH3D_FADED);
       if (!isWanted || isOutside) wanted = 0;
@@ -2919,7 +2929,7 @@ class Graph3dLabels {
       }
       // One already shown goes before a slightly nearer one, so names do not swap places while turning
       const order = node === focus ? -1 : depth * (node.labelOpacity > 0 ? 0.8 : 1) * (isLit ? 0.1 : 1);
-      found.push({ node, x, y, radius: places[at + 3] * renderer.nodeScale * scale, wanted, order });
+      found.push({ node, x, y, scale, radius: places[at + 3] * renderer.nodeScale * scale, wanted, order });
     }
     return found.sort((first, second) => first.order - second.order);
   }
@@ -3391,8 +3401,6 @@ class Graph3dRenderer {
       probeEl.remove();
     }
     this.background = this.readBackground(read);
-    this.font = getComputedStyle(document.body).fontFamily;
-    for (const node of this.nodes) node.labelWidth = undefined;
     this.restyle();
   }
 
@@ -3563,8 +3571,6 @@ class Graph3dRenderer {
     const css = (rgb) => `#${rgb.toString(16).padStart(6, "0")}`;
     return this.labels.draw(this.nodes, this.places, this, {
       ms,
-      pixelRatio: this.pixelRatio,
-      font: this.font,
       textColor: css(text.rgb),
       background: css(this.background),
       fade: this.fade,
