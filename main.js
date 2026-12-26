@@ -1,30 +1,33 @@
-/* Graph Tweaks (2026-12-26): tweaks for Obsidian's graph view, each
-   with a toggle in Settings > Graph Tweaks. The choices of a tweak sit in
-   the graph's own settings panel, where their effect is seen.
+/* 3D Graph (2026-12-26): Obsidian's graph in three dimensions, and
+   file types in both graphs, each with a toggle in Settings > 3D Graph.
 
-   The File types tweak was the Graph group of Interface Tweaks 3.5.0 and
-   moved here the same day, unchanged in behaviour; its saved settings keep
-   their keys. The settings framework and a few helpers are also in our
-   other plugins (obsidian-interface-tweaks, obsidian-md-minimap,
+   The File types tweak was the Graph group of Interface Tweaks 3.5.0; it
+   moved here the same day, and for one version (1.0.0) this plugin was
+   called Graph Tweaks. The settings framework and a few helpers are also in
+   our other plugins (obsidian-interface-tweaks, obsidian-md-minimap,
    obsidian-vault-tweaks). Each works alone: such code is copied into each
    between "// ---- shared: <name>" marker comments and kept identical,
    which the vault's .verificare/plugin_shared_check.py checks.
 
-   How a toggle works: the tweak's CSS is a <style> element, present in the
-   page only while the toggle is on, and its code (GraphFileTypes) follows
-   the toggle too. Turning it off or disabling the plugin gives every open
+   How a toggle works: a tweak's CSS is a <style> element, present in the
+   page only while its toggle is on, and its code (GraphFileTypes,
+   Graph3dViews) follows the toggle too. Turning it off or disabling the plugin gives every open
    graph back to Obsidian at once.
 
    Why the CSS lives here and not in .css files: Obsidian Sync copies only
    manifest.json, main.js, styles.css and data.json of a plugin (isPluginFile,
    Obsidian 1.15.0 app.js), so a css/ folder would not reach other devices.
 
-   ## The tweak
+   ## The tweaks
+
+   3D graph (2026-12-26): a graph tab in three dimensions, global or local,
+   run by Obsidian's own graph engine; details above graph3dWorker.
 
    File types in the graph (2026-12-26): a "File types" section in the graph
    view's own settings panel, with a button that opens it: show or hide,
-   color and count per kind of file; details above GRAPH_KINDS and class
-   GraphFileTypes.
+   color and count per kind of file, and a list of kinds the user can edit;
+   details above GRAPH_NOTE_KIND and class GraphFileTypes. The same choices
+   are on the settings page (GraphSettingTab).
 
    ## Files and checking a change
 
@@ -36,16 +39,16 @@
    before running it: a SyntaxError means broken code, while
    "ReferenceError: require is not defined" means the syntax is fine.
    The pure functions have gjs tests in the repository,
-   obsidian-graph-tweaks/tests/ (not tracked there):
+   obsidian-3d-graph/tests/ (not tracked there):
    tests/run_tests.sh [main.js] runs them, on this copy before an export.
    Every commit of the repository (the vault's .export/plugin_export.py
    makes them) raises the version in manifest.json, in "version" and at
    the end of "description", and starts its message with it (2026-12-02): the minor number when the commit adds or changes a feature
    (1.0.0 -> 1.1.0), only the patch number when it holds fixes alone
    (1.1.0 -> 1.1.1). */
-const { Plugin, PluginSettingTab, Setting, Notice, debounce, setIcon, Modal, SearchComponent, setTooltip } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, Notice, debounce, setIcon, Modal, SearchComponent, setTooltip, ItemView, Keymap } = require("obsidian");
 
-// ---- shared: core-plugin (keep identical in obsidian-interface-tweaks, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+// ---- shared: core-plugin (keep identical in obsidian-interface-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
 /* A core plugin, on. id = its key in .obsidian/core-plugins.json.
    app.internalPlugins.getEnabledPluginById returns the plugin only while it
    is on (internal, Obsidian 1.15.1 app.js). */
@@ -56,12 +59,12 @@ const corePlugin = (id, name) => ({
 });
 // ---- end shared: core-plugin ----
 
-// ---- shared: css-string (keep identical in obsidian-interface-tweaks, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+// ---- shared: css-string (keep identical in obsidian-interface-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
 // A key as the inside of a double-quoted CSS string: a backslash or a quote would end it early
 const cssStringContent = (text) => text.replace(/[\\"]/g, "\\$&");
 // ---- end shared: css-string ----
 
-// ---- shared: window-frames (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+// ---- shared: window-frames (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
 /* Popout windows (2026-12-01: a note in a popout kept a blank
    minimap). A tab dragged out or opened in a new window lives in another
    window, with its own rendering: frames, ResizeObserver and computed style
@@ -119,7 +122,7 @@ class WindowFrames {
 }
 // ---- end shared: window-frames ----
 
-// ---- shared: styled-tooltips (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+// ---- shared: styled-tooltips (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
 /* Tooltips with a layout (2026-12-02): the word count's counts
    (obsidian-interface-tweaks) and the settings' full explanations. A tooltip's text is plain (setText,
    1.15.1 app.js), so its lines cannot be styled by CSS alone. A tooltip
@@ -192,7 +195,7 @@ class StyledTooltips {
 }
 // ---- end shared: styled-tooltips ----
 
-// ---- shared: settings-tab (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+// ---- shared: settings-tab (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
 /* The settings framework, the same in each plugin of the split (2026-12-02, ticket #45): a tab row of groups, info buttons, the
    reset-all modal, requirement lines. Each plugin defines, outside this
    block, GROUPS (its settings), ITEMS and DEFAULTS (built from GROUPS)
@@ -609,55 +612,85 @@ class TweaksSettingTab extends PluginSettingTab {
    of their look comes from Obsidian's own classes on them (1.15.1 app.css),
    which show the panel's buttons only while it is closed. */
 const CSS_GRAPH_FILE_TYPES = () => `
-.graph-controls.is-close .graph-tweaks-button {
+.graph-controls.is-close .graph-3d-button {
   display: flex;
   margin-top: var(--size-4-2);
 }
 
-.graph-tweaks-section.is-collapsed > .tree-item-children {
+.graph-3d-section.is-collapsed > .tree-item-children {
   display: none;
 }
 
-.graph-tweaks-row {
+.graph-3d-row {
   display: flex;
   align-items: center;
   gap: var(--size-4-2);
   font-size: var(--font-ui-small);
 }
 
-.graph-tweaks-row.is-off .graph-tweaks-name,
-.graph-tweaks-row.is-off input[type="color"] {
+.graph-3d-row.is-off .graph-3d-name,
+.graph-3d-row.is-off input[type="color"] {
   opacity: 0.45;
 }
 
-.graph-tweaks-row input[type="color"] {
+.graph-3d-row input[type="color"] {
   flex: none;
   /* The size app.css gives the colors of the panel's own Groups section */
   --swatch-width: 18px;
   --swatch-height: 18px;
 }
 
-.graph-tweaks-name {
+.graph-3d-name {
   flex: 1;
   min-width: 0;
 }
 
-.graph-tweaks-count {
+.graph-3d-row .graph-3d-edit {
+  opacity: 0;
+}
+
+.graph-3d-row:hover .graph-3d-edit {
+  opacity: 1;
+}
+
+.graph-3d-count {
   min-width: 4ch;
   text-align: right;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
-.graph-tweaks-buttons {
+.graph-3d-buttons {
   display: flex;
   gap: var(--size-4-2);
 }
 
-.graph-tweaks-buttons button {
+.graph-3d-buttons button {
   flex: 1;
   padding: 0 var(--size-4-2);
   font-size: var(--font-ui-small);
+}
+`;
+
+/* The 3D graph's canvases fill the tab; the names' canvas lets the pointer
+   through. The button rule is also in CSS_GRAPH_FILE_TYPES: each tweak works
+   with the other one off. */
+const CSS_GRAPH_3D = () => `
+.graph-controls.is-close .graph-3d-button {
+  display: flex;
+  margin-top: var(--size-4-2);
+}
+
+.graph-3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.graph-3d-labels {
+  pointer-events: none;
 }
 `;
 
@@ -668,20 +701,36 @@ const GROUPS = [
     name: "Graph",
     items: [
       {
+        key: "graph3d",
+        name: "3D graph",
+        short: "The graph view in three dimensions, global and local.",
+        desc: [
+          "Opens from the ribbon, a button in the 2D graph's panel, or the commands Open 3D graph and Open local 3D graph.",
+          "",
+          "It has the panel of the 2D graph and shares its settings: filters, groups, display, forces, time-lapse.",
+          "",
+          "Moving around:",
+          "Drag to turn, right-drag or Shift + drag to move, wheel to zoom towards the pointer. Arrow keys turn, + and - zoom.",
+          "Click a dot to open it, Shift + click to fly to it, drag it to pull it. Double-click an empty spot to see everything.",
+        ],
+        requires: [GRAPH_CORE],
+        css: CSS_GRAPH_3D,
+      },
+      {
         key: "graphFileTypes",
         name: "File types in the graph",
         short: "Show, hide and color each kind of file in the graph view.",
         desc: [
           "Adds a File types section to the graph's own settings, after Filters, and a button beside the gear that opens it.",
           "",
-          "Per kind (notes, drawings, CAD drawings, PDF, SVG, images, office files, e-books, tags...):",
-          "Show or hide it, pick its color, see how many there are. SVG images start hidden.",
+          "Per kind (notes, canvas, images, PDF, audio and video, tags... and the ones you add):",
+          "Show or hide it, pick its color, see how many there are. Add file type makes a kind from any file endings.",
           "",
           "For all files: the size of their dots, and hiding what is left without links.",
           "",
           "Pointing at a folder in the file list lights its dots and fades the rest; at a file, the file and what it is linked to. Pointing at a dot marks its folders in the file list.",
           "",
-          "Faster lines draws all links in one go on the graphics card, for a smoother large graph.",
+          "GPU link rendering draws all links in one call on the graphics card, for a smoother large graph.",
           "",
           "The Color groups switch turns the colors of your groups off, so every dot shows its file type (also a command).",
         ],
@@ -700,13 +749,79 @@ const DEFAULTS = Object.fromEntries([
   ...ITEMS.flatMap((item) => subSettings(item).map((sub) => [sub.key, sub.default])),
 ]);
 
-const STYLE_ID_PREFIX = "obsidian-graph-tweaks-"; // id of a tweak's <style> = prefix + its key
+const STYLE_ID_PREFIX = "obsidian-3d-graph-"; // id of a tweak's <style> = prefix + its key
 
 // The warning in the reset-all modal (ResetAllModal, settings-tab block)
 const RESET_ALL_TEXT =
-  "Every toggle goes back to its default, and so do the choices made in the graph: colors, hidden kinds, file size. This cannot be undone.";
+  "Every toggle goes back to its default, and so do the file types: the list, colors, hidden kinds and file size. This cannot be undone.";
 
-module.exports = class GraphTweaks extends Plugin {
+/* The settings tab, with the File types section of the graph's panel under
+   the tweaks: the same choices, for changing them with no graph open. */
+class GraphSettingTab extends TweaksSettingTab {
+  display() {
+    super.display();
+    this.fileTypesEl = this.containerEl.createDiv();
+    this.drawFileTypes();
+  }
+
+  drawFileTypes() {
+    const parentEl = this.fileTypesEl;
+    if (!parentEl?.isConnected) return;
+    parentEl.empty();
+    if (!this.plugin.settings.graphFileTypes) return;
+    const { graphFileTypes } = this.plugin;
+    new Setting(parentEl)
+      .setName("File types")
+      .setDesc("The same choices as in the graph's own panel, for the 2D and the 3D graph.")
+      .setHeading()
+      .addButton((button) => button.setButtonText("Add file type").setCta().onClick(() => graphFileTypes.editKind(null)));
+    for (const kind of graphKindsOf(graphFileTypes.choices)) this.addKind(parentEl, kind);
+    this.addOptions(parentEl);
+  }
+
+  addKind(parentEl, kind) {
+    const { graphFileTypes } = this.plugin;
+    const { choices } = graphFileTypes;
+    const row = new Setting(parentEl).setName(kind.name).setDesc(kind.endings.map((ending) => `.${ending}`).join(" "));
+    if (graphOwnKinds(choices).includes(kind)) {
+      row.addExtraButton((button) => button.setIcon("pencil").setTooltip("Edit").onClick(() => graphFileTypes.editKind(kind)));
+      row.addExtraButton((button) => button.setIcon("trash-2").setTooltip("Remove").onClick(() => graphFileTypes.removeKind(kind)));
+    }
+    const color = graphKindColor(kind, choices);
+    // A kind in the theme's own color gets a picker only in the graph, which knows that color
+    if (color) row.addColorPicker((picker) => picker.setValue(color).onChange((value) => graphFileTypes.setColor(kind, value)));
+    row.addToggle((toggle) =>
+      toggle
+        .setTooltip("Shown in the graph")
+        .setValue(!isGraphKindHidden(kind, choices))
+        .onChange(() => graphFileTypes.toggleKind(kind))
+    );
+  }
+
+  addOptions(parentEl) {
+    const { graphFileTypes } = this.plugin;
+    new Setting(parentEl)
+      .setName("File size")
+      .setDesc(GRAPH_SIZE_TIP)
+      .addSlider((slider) =>
+        slider
+          .setLimits(...GRAPH_SIZE_LIMITS)
+          .setValue(graphFileTypes.choices.fileSize ?? GRAPH_SIZE_DEFAULT)
+          .setDynamicTooltip()
+          .onChange((value) => graphFileTypes.change({ fileSize: value }))
+      );
+    for (const option of GRAPH_SWITCHES) {
+      new Setting(parentEl)
+        .setName(option.name)
+        .setDesc(option.tip)
+        .addToggle((toggle) =>
+          toggle.setValue(isGraphSwitchOn(option, graphFileTypes.choices)).onChange((isOn) => graphFileTypes.setSwitch(option, isOn))
+        );
+    }
+  }
+}
+
+module.exports = class Graph3dPlugin extends Plugin {
   // Start: load the settings, then set up every tweak
   async onload() {
     const data = (await this.loadData()) || {};
@@ -715,16 +830,17 @@ module.exports = class GraphTweaks extends Plugin {
 
     this.applyCss();
     this.addPaletteCommands();
-    this.addSettingTab(new TweaksSettingTab(this.app, this));
+    this.addSettingTab((this.settingTab = new GraphSettingTab(this.app, this)));
     this.styledTooltips = new StyledTooltips(this); // the settings' info tooltips use it
     // File types in the graph: a panel section and a button in every graph tab, on from apply() below
     this.graphFileTypes = new GraphFileTypes(this);
+    this.graph3d = new Graph3dViews(this); // the view types must exist before Obsidian restores the tabs
     /* Last, after every setup above: enabled while Obsidian runs, the layout
        is already ready and onLayoutReady calls back at once */
     this.app.workspace.onLayoutReady(() => this.apply());
   }
 
-  // ---- shared: plugin-settings (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-graph-tweaks; .verificare/plugin_shared_check.py) ----
+  // ---- shared: plugin-settings (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
   // Add, refresh or remove the <style> element of every tweak that has CSS
   applyCss() {
     for (const item of ITEMS) {
@@ -754,6 +870,7 @@ module.exports = class GraphTweaks extends Plugin {
   // Bring every tweak in line with the current settings
   apply() {
     this.applyCss();
+    this.graph3d.setEnabled(this.settings.graph3d);
     this.graphFileTypes.setEnabled(this.settings.graphFileTypes);
   }
 
@@ -774,6 +891,8 @@ module.exports = class GraphTweaks extends Plugin {
   onunload() {
     // Gives every open graph its own setData back and removes the section and the button
     this.graphFileTypes?.setEnabled(false);
+    // Closes the 3D tabs: their view class goes with the plugin
+    this.graph3d?.setEnabled(false);
     for (const styleEl of this.styleEls.values()) styleEl.remove();
     this.styleEls.clear();
   }
@@ -824,7 +943,7 @@ module.exports = class GraphTweaks extends Plugin {
    plugin. The choices are saved under settings[GRAPH_CHOICES_KEY];
    a missing one means its default, so "Reset all" brings the defaults. */
 const GRAPH_CHOICES_KEY = "graphFileTypeChoices";
-const GRAPH_VIEW_TYPES = ["graph", "localgraph"]; // the global and the local graph (1.15.1 app.js)
+const GRAPH_VIEW_TYPES = ["graph", "localgraph", "graph-3d", "localgraph-3d"]; // Obsidian's global and local graph (1.15.1 app.js), then our 3D ones
 const GRAPH_ICON = "shapes"; // Lucide icon shipped with Obsidian 1.15.1
 const GRAPH_SHOWN_ICON = "eye";
 const GRAPH_HIDDEN_ICON = "eye-off";
@@ -838,39 +957,115 @@ const GRAPH_FADE_NODE = { id: "\0" }; // stands for "a node nothing is linked to
 const GRAPH_CLOSED_CLASS = "is-close"; // on the panel while only its buttons show (1.15.1 app.js)
 const GRAPH_COLLAPSED_CLASS = "is-collapsed";
 
-/* The kinds, in panel order. endings: what the path ends in, without the
-   first dot; the longest match wins, so fig.drawio.svg is a drawing and
-   fig.svg an SVG image. color: null = the theme's own graph color, named by
-   themeColor (a key of renderer.colors). hidden: hidden until shown. */
-const GRAPH_KINDS = [
-  { id: "note", name: "Notes", endings: ["md"], color: null, themeColor: "fill" },
-  { id: "drawing", name: "Drawings", endings: ["canvas", "excalidraw", "excalidraw.md", "drawio", "drawio.svg", "drawio.png"], color: "#e5c07b" },
-  { id: "cad", name: "CAD drawings", endings: ["dwg", "dxf"], color: "#c6ff00" },
+/* The kinds of files, in panel order (2026-12-26: a list the user can edit).
+   endings: what the path ends in, without the first dot; the longest match
+   wins, so with "drawio.svg" in one kind and "svg" in another, fig.drawio.svg
+   belongs to the first. color: null = the theme's own graph color, named by
+   themeColor (a key of renderer.colors). hidden: hidden until shown.
+   The first and the last three are fixed. The ones between start as
+   GRAPH_COMMON_KINDS, the formats Obsidian opens itself; once the user adds,
+   edits or removes one, the whole list is saved as choices.kinds. */
+const GRAPH_NOTE_KIND = { id: "note", name: "Notes", endings: ["md"], color: null, themeColor: "fill" };
+const GRAPH_COMMON_KINDS = [
+  { id: "canvas", name: "Canvas", endings: ["canvas"], color: "#e5c07b" },
+  { id: "image", name: "Images", endings: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"], color: "#98c379" },
   { id: "pdf", name: "PDF", endings: ["pdf"], color: "#e06c75" },
-  { id: "svg", name: "SVG images", endings: ["svg"], color: "#56b6c2", hidden: true },
-  { id: "image", name: "Other images", endings: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "tif", "tiff", "ico"], color: "#98c379" },
-  { id: "document", name: "Office files", endings: ["doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"], color: "#61afef" },
-  { id: "book", name: "E-books", endings: ["epub", "mobi", "azw3", "djvu"], color: "#c678dd" },
   { id: "media", name: "Audio and video", endings: ["mp3", "wav", "m4a", "ogg", "flac", "3gp", "opus", "mp4", "webm", "ogv", "mov", "mkv"], color: "#ff79c6" },
-  { id: "code", name: "Code and text", endings: ["txt", "py", "js", "ts", "c", "h", "cpp", "hpp", "java", "php", "sh", "sql", "css", "html", "xml", "json", "yaml", "yml", "toml", "tex", "bib", "base"], color: "#d19a66" },
+];
+const GRAPH_LAST_KINDS = [
   { id: "other", name: "Other files", endings: [], color: "#7f848e" },
   { id: "tag", name: "Tags", endings: [], color: null, themeColor: "fillTag" },
   { id: "missing", name: "Missing notes", endings: [], color: null, themeColor: "fillUnresolved" },
 ];
+/* The switches of the File types section, drawn in the graph's panel and in
+   the plugin's settings (2026-12-26). key: in the choices. The choice is
+   saved only as a change from the default, so isInverted marks a switch that
+   is on while its choice is missing. */
+const GRAPH_SWITCHES = [
+  {
+    key: "ignoreGroups",
+    isInverted: true,
+    name: "Color groups",
+    tip: "Off: the colors of Groups are ignored and every dot shows its file type",
+  },
+  { key: "hideStranded", isInverted: false, name: "Hide files left without links", tip: "Hides what was linked only to hidden kinds" },
+  {
+    key: "noListHighlight",
+    isInverted: true,
+    name: "Highlight with file list",
+    tip: "A folder or file under the pointer lights its dots; a dot under the pointer marks its folders",
+  },
+  {
+    key: "ownLines",
+    isInverted: true,
+    name: "GPU link rendering",
+    tip: "2D graph: draws all links in one call on the graphics card, much smoother on a large graph. Not used while Arrows is on. The 3D graph always works this way",
+  },
+];
+const GRAPH_SIZE_LIMITS = [25, 200, 5]; // min, max, step of the file size slider, in %
+const GRAPH_SIZE_TIP = "Size of the dots of files, compared with notes (100% is Obsidian's own)";
+const isGraphSwitchOn = ({ key, isInverted }, choices) => (choices[key] === true) !== isInverted;
 
-const GRAPH_KIND_OF_ENDING = new Map(GRAPH_KINDS.flatMap((kind) => kind.endings.map((ending) => [ending, kind.id])));
+const GRAPH_NEW_KIND_COLOR = "#61afef";
+
+// The kinds the user can edit, and all of them in panel order
+const graphOwnKinds = (choices) => choices.kinds ?? GRAPH_COMMON_KINDS;
+const graphKindsOf = (choices) => [GRAPH_NOTE_KIND, ...graphOwnKinds(choices), ...GRAPH_LAST_KINDS];
+
+/* Ending -> kind id, built once per list: graphKindOf runs for every node
+   and every edit makes a new list, so the list itself is the key */
+const graphEndingMaps = new WeakMap();
+function graphEndingsOf(choices) {
+  const own = graphOwnKinds(choices);
+  let map = graphEndingMaps.get(own);
+  if (!map) {
+    map = new Map([GRAPH_NOTE_KIND, ...own].flatMap((kind) => kind.endings.map((ending) => [ending, kind.id])));
+    graphEndingMaps.set(own, map);
+  }
+  return map;
+}
+
+// "PDF, .dwg  *.dxf" as clean endings: ["pdf", "dwg", "dxf"]
+function parseGraphEndings(text) {
+  const endings = text.toLowerCase().split(/[\s,;]+/).map((part) => part.replace(/^[*.]+/, ""));
+  return [...new Set(endings.filter((ending) => ending && ending !== "md"))];
+}
+
+/* The list with a kind added, or changed when its id is already there. An
+   ending belongs to one kind: the others lose the ones it takes. */
+function withGraphKind(kinds, kind) {
+  const taken = new Set(kind.endings);
+  const others = kinds.map((other) =>
+    other.id === kind.id ? kind : { ...other, endings: other.endings.filter((ending) => !taken.has(ending)) }
+  );
+  return kinds.some((other) => other.id === kind.id) ? others : [...others, kind];
+}
+
+/* The list without a kind. Its endings fall under Other files, except the
+   ones a common kind still in the list has by default: they go back to it. */
+function withoutGraphKind(kinds, id) {
+  const freed = kinds.find((kind) => kind.id === id)?.endings ?? [];
+  return kinds
+    .filter((kind) => kind.id !== id)
+    .map((kind) => {
+      const common = GRAPH_COMMON_KINDS.find((other) => other.id === kind.id)?.endings ?? [];
+      const back = freed.filter((ending) => common.includes(ending));
+      return back.length > 0 ? { ...kind, endings: [...kind.endings, ...back] } : kind;
+    });
+}
 
 // The kinds that are not files beside the notes: the size slider leaves them alone
 const GRAPH_UNSIZED_KINDS = new Set(["note", "tag", "missing"]);
 
 // The kind id of a graph node, from its type and its path
-function graphKindOf(path, type) {
+function graphKindOf(path, type, choices) {
+  const kindOfEnding = graphEndingsOf(choices);
   if (type === "tag") return "tag";
   if (type === "unresolved") return "missing";
   const parts = path.slice(path.lastIndexOf("/") + 1).toLowerCase().split(".");
   // "a.excalidraw.md": try "excalidraw.md", then "md"
   for (let index = Math.max(1, parts.length - 2); index < parts.length; index++) {
-    const kind = GRAPH_KIND_OF_ENDING.get(parts.slice(index).join("."));
+    const kind = kindOfEnding.get(parts.slice(index).join("."));
     if (kind) return kind;
   }
   return "other";
@@ -886,9 +1081,9 @@ const graphColorOf = (hex) => ({ a: 1, rgb: parseInt(hex.slice(1), 16) });
 const graphHexOf = (color) => `#${(color?.rgb ?? 0).toString(16).padStart(6, "0")}`;
 
 // How many nodes of the graph data each kind has
-function graphKindCounts(nodes) {
-  const counts = Object.fromEntries(GRAPH_KINDS.map((kind) => [kind.id, 0]));
-  for (const [path, node] of Object.entries(nodes)) counts[graphKindOf(path, node.type)] += 1;
+function graphKindCounts(nodes, choices) {
+  const counts = Object.fromEntries(graphKindsOf(choices).map((kind) => [kind.id, 0]));
+  for (const [path, node] of Object.entries(nodes)) counts[graphKindOf(path, node.type, choices)] += 1;
   return counts;
 }
 
@@ -936,14 +1131,14 @@ function graphFolderMarkCss(path) {
    orphan, which Obsidian's own Orphans switch decides about. */
 function shapeGraphData(data, choices) {
   const kinds = new Map(
-    GRAPH_KINDS.map((kind) => {
+    graphKindsOf(choices).map((kind) => {
       const hex = graphKindColor(kind, choices);
       return [kind.id, { hidden: isGraphKindHidden(kind, choices), color: hex ? graphColorOf(hex) : null }];
     })
   );
   const nodes = {};
   for (const [path, node] of Object.entries(data.nodes)) {
-    const { hidden, color } = kinds.get(graphKindOf(path, node.type));
+    const { hidden, color } = kinds.get(graphKindOf(path, node.type, choices));
     if (hidden && node.type !== "focused") continue;
     // The engine sets a node's color only from a color group
     const groupColor = choices.ignoreGroups ? null : node.color;
@@ -959,7 +1154,7 @@ function shapeGraphData(data, choices) {
   return { ...data, nodes };
 }
 
-/* Faster lines in the graph (2026-12-26).
+/* GPU link rendering in the graph (2026-12-26).
 
    Obsidian draws the graph with PixiJS on the graphics card, but each link is
    three PixiJS objects that the processor places and hands over one by one in
@@ -1159,7 +1354,7 @@ class GraphLineBatch {
       }
       this.fill();
     } catch (error) {
-      console.error("Graph Tweaks: faster graph lines failed, back to Obsidian's own", error);
+      console.error("GPU link rendering failed, back to Obsidian's own", error);
       this.hasFailed = true;
       this.release();
       this.onFail();
@@ -1289,7 +1484,8 @@ class GraphFileTypesTab {
   }
 
   get wantsBatch() {
-    return !this.owner.choices.ownLines && !this.renderer.fShowArrow && !this.batch.hasFailed;
+    // The 3D renderer draws its own lines
+    return !this.renderer.isGraph3d && !this.owner.choices.ownLines && !this.renderer.fShowArrow && !this.batch.hasFailed;
   }
 
   updateBatch() {
@@ -1316,19 +1512,22 @@ class GraphFileTypesTab {
     this.litItems = [];
     this.batch.litNodes = null;
     this.litPath = path;
+    let litNodes = null;
     if (path !== null) {
       const lit = new Set(renderer.nodes.filter((node) => isGraphPathUnder(node.id, path)));
       // A single file: its neighbours too, as when its dot is hovered
       const file = renderer.nodeLookup?.[path];
       if (file) for (const id of file.getRelated()) lit.add(renderer.nodeLookup[id]);
-      if (lit.size > 0) {
+      if (lit.size > 0) litNodes = lit;
+      if (lit.size > 0 && !renderer.isGraph3d) {
         this.batch.litNodes = lit; // the batch fades its lines itself
         const links = this.batch.isOn ? [] : renderer.links.filter((link) => lit.has(link.source) && lit.has(link.target));
         this.litItems = [...lit, ...links].filter(Boolean);
         this.coverRenders();
       }
     }
-    renderer.changed?.();
+    if (renderer.isGraph3d) renderer.setLitNodes(litNodes);
+    else renderer.changed?.();
   }
 
   coverRenders() {
@@ -1353,19 +1552,22 @@ class GraphFileTypesTab {
     let changed = false;
     for (const node of this.renderer.nodes) {
       const own = Object.hasOwn(node, "getSize");
-      const isSized = factor !== 1 && !GRAPH_UNSIZED_KINDS.has(graphKindOf(node.id, node.type));
+      const isSized = factor !== 1 && !GRAPH_UNSIZED_KINDS.has(graphKindOf(node.id, node.type, this.owner.choices));
       if (!isSized && !own) continue;
       const classSize = Object.getPrototypeOf(node).getSize;
       if (isSized) node.getSize = () => classSize.call(node) * factor;
       else delete node.getSize;
       changed = true;
     }
-    if (changed) this.renderer.changed?.();
+    if (!changed) return;
+    // The 3D renderer keeps the sizes on the graphics card and must read them again
+    if (this.renderer.restyle) this.renderer.restyle();
+    else this.renderer.changed?.();
   }
 
   // Under Obsidian's own buttons, before the panel's sections
   addButton() {
-    this.buttonEl = createDiv({ cls: "clickable-icon graph-controls-button graph-tweaks-button" });
+    this.buttonEl = createDiv({ cls: "clickable-icon graph-controls-button graph-3d-button" });
     setIcon(this.buttonEl, GRAPH_ICON);
     setTooltip(this.buttonEl, "File types", { placement: "left" });
     this.buttonEl.addEventListener("click", () => {
@@ -1379,7 +1581,7 @@ class GraphFileTypesTab {
 
   // The section, built with the classes of Obsidian's own so it looks the same
   addSection() {
-    this.sectionEl = createDiv({ cls: "tree-item graph-control-section graph-tweaks-section" });
+    this.sectionEl = createDiv({ cls: "tree-item graph-control-section graph-3d-section" });
     const headerEl = this.sectionEl.createDiv({ cls: "tree-item-self mod-collapsible" });
     this.arrowEl = headerEl.createDiv({ cls: "tree-item-icon collapse-icon" });
     setIcon(this.arrowEl, "right-triangle");
@@ -1387,15 +1589,9 @@ class GraphFileTypesTab {
     headerEl.addEventListener("click", () => this.setCollapsed(!this.sectionEl.classList.contains(GRAPH_COLLAPSED_CLASS)));
 
     const bodyEl = this.sectionEl.createDiv({ cls: "tree-item-children" });
-    new Setting(bodyEl)
-      .setName("Color groups")
-      .setTooltip("Off: the colors of Groups are ignored and every dot shows its file type")
-      .setClass("mod-toggle")
-      .addToggle((toggle) => {
-        this.groupsToggle = toggle;
-        toggle.setValue(true).onChange((value) => this.owner.change({ ignoreGroups: !value }));
-      });
-    for (const kind of GRAPH_KINDS) this.addRow(bodyEl, kind);
+    this.rowsEl = bodyEl.createDiv();
+    this.addRows();
+    this.addNewKindButton(bodyEl);
     this.addOptions(bodyEl);
 
     /* Not first: Obsidian's "Restore default settings" icon sits beside the
@@ -1410,69 +1606,74 @@ class GraphFileTypesTab {
     this.arrowEl.classList.toggle(GRAPH_COLLAPSED_CLASS, collapsed);
   }
 
-  // One kind: eye, color, name, reset (only while its color is changed), count
+  // The rows, made again whenever the list of kinds is another one
+  addRows() {
+    this.rowsEl.empty();
+    this.rows.clear();
+    this.shownKinds = graphOwnKinds(this.owner.choices);
+    for (const kind of graphKindsOf(this.owner.choices)) this.addRow(this.rowsEl, kind);
+  }
+
+  addNewKindButton(parentEl) {
+    const buttonsEl = parentEl.createDiv({ cls: "graph-3d-buttons" });
+    buttonsEl.createEl("button", { text: "Add file type" }).addEventListener("click", () => this.owner.editKind(null));
+  }
+
+  // One kind: eye, color, name, edit (not on the fixed kinds), reset (only while its color is changed), count
   addRow(parentEl, kind) {
-    const rowEl = parentEl.createDiv({ cls: "graph-tweaks-row" });
+    const rowEl = parentEl.createDiv({ cls: "graph-3d-row" });
     const eyeEl = rowEl.createDiv({ cls: "clickable-icon" });
     eyeEl.addEventListener("click", () => this.owner.toggleKind(kind));
     const colorEl = rowEl.createEl("input", { type: "color" });
     colorEl.setAttribute("aria-label", `Color of ${kind.name}`);
     // "input" fires during the drag in the color picker, so the graph follows it
     colorEl.addEventListener("input", () => this.owner.setColor(kind, colorEl.value));
-    rowEl.createSpan({ cls: "graph-tweaks-name", text: kind.name });
+    const nameEl = rowEl.createSpan({ cls: "graph-3d-name", text: kind.name });
+    if (kind.endings.length > 0) setTooltip(nameEl, kind.endings.map((ending) => `.${ending}`).join(" "));
+    if (this.shownKinds.includes(kind)) {
+      const editEl = rowEl.createDiv({ cls: "clickable-icon graph-3d-edit", attr: { "aria-label": `Edit or remove ${kind.name}` } });
+      setIcon(editEl, "pencil");
+      editEl.addEventListener("click", () => this.owner.editKind(kind));
+    }
     const resetEl = rowEl.createDiv({ cls: "clickable-icon", attr: { "aria-label": "Default color" } });
     setIcon(resetEl, "rotate-ccw");
     resetEl.addEventListener("click", () => this.owner.setColor(kind, null));
-    const countEl = rowEl.createSpan({ cls: "graph-tweaks-count" });
+    const countEl = rowEl.createSpan({ cls: "graph-3d-count" });
     this.rows.set(kind.id, { rowEl, eyeEl, colorEl, resetEl, countEl });
   }
 
-  // Under the rows: size of files, files left without links, three shortcuts
+  // Under the rows: size of files, the switches, three shortcuts
   addOptions(parentEl) {
     new Setting(parentEl)
       .setName("File size")
-      .setTooltip("Size of the dots of files, compared with notes (100% is Obsidian's own)")
+      .setTooltip(GRAPH_SIZE_TIP)
       .setClass("mod-slider")
       .addSlider((slider) => {
         this.sizeSlider = slider;
-        slider.setLimits(25, 200, 5).setValue(GRAPH_SIZE_DEFAULT).setDynamicTooltip();
+        slider.setLimits(...GRAPH_SIZE_LIMITS).setValue(GRAPH_SIZE_DEFAULT).setDynamicTooltip();
         slider.sliderEl.addEventListener("input", () => this.owner.change({ fileSize: Number(slider.sliderEl.value) }));
       });
-    new Setting(parentEl)
-      .setName("Hide files left without links")
-      .setTooltip("Hides what was linked only to hidden kinds")
-      .setClass("mod-toggle")
-      .addToggle((toggle) => {
-        this.strandedToggle = toggle;
-        toggle.onChange((value) => this.owner.change({ hideStranded: value }));
+    this.switches = GRAPH_SWITCHES.map((option) => {
+      const setting = new Setting(parentEl).setName(option.name).setTooltip(option.tip).setClass("mod-toggle");
+      let control = null;
+      setting.addToggle((toggle) => {
+        control = toggle;
+        toggle.setValue(isGraphSwitchOn(option, this.owner.choices)).onChange((isOn) => this.owner.setSwitch(option, isOn));
       });
-    new Setting(parentEl)
-      .setName("Highlight with file list")
-      .setTooltip("A folder or file under the pointer lights its dots; a dot under the pointer marks its folders")
-      .setClass("mod-toggle")
-      .addToggle((toggle) => {
-        this.hoverToggle = toggle;
-        toggle.setValue(true).onChange((value) => this.owner.change({ noListHighlight: !value }));
-      });
-    new Setting(parentEl)
-      .setName("Faster lines")
-      .setTooltip("Draws all links in one go on the graphics card. Not used while Obsidian's Arrows are on")
-      .setClass("mod-toggle")
-      .addToggle((toggle) => {
-        this.linesToggle = toggle;
-        toggle.setValue(true).onChange((value) => this.owner.change({ ownLines: !value }));
-      });
-    const buttonsEl = parentEl.createDiv({ cls: "graph-tweaks-buttons" });
+      return { option, control };
+    });
+    const buttonsEl = parentEl.createDiv({ cls: "graph-3d-buttons" });
     buttonsEl.createEl("button", { text: "Only notes" }).addEventListener("click", () => this.owner.showOnly(["note"]));
-    buttonsEl.createEl("button", { text: "Show all" }).addEventListener("click", () => this.owner.showOnly(GRAPH_KINDS.map((kind) => kind.id)));
+    buttonsEl.createEl("button", { text: "Show all" }).addEventListener("click", () => this.owner.showAll());
     buttonsEl.createEl("button", { text: "Reset" }).addEventListener("click", () => this.owner.reset());
   }
 
   // Bring the section in line with the choices and the graph's current content
   updateRows() {
     const { choices } = this.owner;
-    const counts = graphKindCounts(this.data.nodes);
-    for (const kind of GRAPH_KINDS) {
+    if (this.shownKinds !== graphOwnKinds(choices)) this.addRows();
+    const counts = graphKindCounts(this.data.nodes, choices);
+    for (const kind of graphKindsOf(choices)) {
       const row = this.rows.get(kind.id);
       const hidden = isGraphKindHidden(kind, choices);
       row.eyeEl.empty();
@@ -1487,13 +1688,63 @@ class GraphFileTypesTab {
     const size = choices.fileSize ?? GRAPH_SIZE_DEFAULT;
     if (this.sizeSlider.getValue() !== size) this.sizeSlider.setValue(size);
     // setValue calls onChange, which would save again: only when it differs
-    const setToggle = (toggle, value) => {
-      if (toggle.getValue() !== value) toggle.setValue(value);
-    };
-    setToggle(this.groupsToggle, !choices.ignoreGroups);
-    setToggle(this.strandedToggle, choices.hideStranded === true);
-    setToggle(this.hoverToggle, !choices.noListHighlight);
-    setToggle(this.linesToggle, !choices.ownLines);
+    for (const { option, control } of this.switches) {
+      const isOn = isGraphSwitchOn(option, choices);
+      if (control.getValue() !== isOn) control.setValue(isOn);
+    }
+  }
+}
+
+// The window that adds a file kind, or edits or removes an existing one
+class GraphKindModal extends Modal {
+  // kind: null for a new one; actions: { onSave(kind), onRemove() }
+  constructor(app, kind, actions) {
+    super(app);
+    this.kind = kind;
+    this.actions = actions;
+    this.draft = { name: kind?.name ?? "", endings: kind?.endings.join(", ") ?? "", color: kind?.color ?? GRAPH_NEW_KIND_COLOR };
+  }
+
+  onOpen() {
+    const { contentEl, draft } = this;
+    this.titleEl.setText(this.kind ? `Edit ${this.kind.name}` : "Add a file type");
+    new Setting(contentEl).setName("Name").addText((text) =>
+      text.setPlaceholder("CAD drawings").setValue(draft.name).onChange((value) => (draft.name = value))
+    );
+    new Setting(contentEl)
+      .setName("File endings")
+      .setDesc("Separated by commas. An ending another type has moves to this one.")
+      .addText((text) => text.setPlaceholder("dwg, dxf").setValue(draft.endings).onChange((value) => (draft.endings = value)));
+    new Setting(contentEl).setName("Color").addColorPicker((picker) => picker.setValue(draft.color).onChange((value) => (draft.color = value)));
+    contentEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing && event.target instanceof HTMLInputElement) this.save();
+    });
+
+    const buttonsEl = contentEl.createDiv({ cls: "modal-button-container" });
+    if (this.kind) {
+      buttonsEl.createEl("button", { text: "Remove", cls: WARNING_BUTTON_CLASS }).addEventListener("click", () => {
+        this.actions.onRemove();
+        this.close();
+      });
+    }
+    buttonsEl.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+    buttonsEl.createEl("button", { text: "Save", cls: "mod-cta" }).addEventListener("click", () => this.save());
+  }
+
+  save() {
+    const name = this.draft.name.trim();
+    const endings = parseGraphEndings(this.draft.endings);
+    if (!name || endings.length === 0) {
+      new Notice("A file type needs a name and at least one ending (md always belongs to Notes).");
+      return;
+    }
+    const id = this.kind?.id ?? `own-${Date.now().toString(36)}`;
+    this.actions.onSave({ id, name, endings, color: this.draft.color });
+    this.close();
+  }
+
+  onClose() {
+    this.contentEl.empty();
   }
 }
 
@@ -1598,12 +1849,19 @@ class GraphFileTypes {
   // Merge new choices, show them in every graph, save once things are quiet
   change(changes) {
     this.plugin.settings[GRAPH_CHOICES_KEY] = { ...this.choices, ...changes };
+    // The settings page shows the same choices; a dragged color or slider there must not be redrawn under the pointer
+    const isDragged = "colors" in changes || "fileSize" in changes;
+    if (!isDragged || "kinds" in changes) this.plugin.settingTab.drawFileTypes();
     this.redrawAll();
     this.saveSoon();
   }
 
   toggleKind(kind) {
     this.change({ hidden: { ...this.choices.hidden, [kind.id]: !isGraphKindHidden(kind, this.choices) } });
+  }
+
+  setSwitch({ key, isInverted }, isOn) {
+    this.change({ [key]: isOn !== isInverted });
   }
 
   // Color groups on or off, from the command palette
@@ -1620,11 +1878,35 @@ class GraphFileTypes {
   }
 
   showOnly(shownIds) {
-    this.change({ hidden: Object.fromEntries(GRAPH_KINDS.map((kind) => [kind.id, !shownIds.includes(kind.id)])) });
+    this.change({ hidden: Object.fromEntries(graphKindsOf(this.choices).map((kind) => [kind.id, !shownIds.includes(kind.id)])) });
   }
 
+  showAll() {
+    this.showOnly(graphKindsOf(this.choices).map((kind) => kind.id));
+  }
+
+  // Open the window that adds a kind (null) or edits or removes one
+  editKind(kind) {
+    new GraphKindModal(this.plugin.app, kind, {
+      onSave: (saved) => this.saveKind(saved),
+      onRemove: () => this.removeKind(kind),
+    }).open();
+  }
+
+  saveKind(kind) {
+    // The color picked in the window is the kind's own: an older choice made on its row goes
+    const { [kind.id]: _, ...colors } = this.choices.colors ?? {};
+    this.change({ kinds: withGraphKind(graphOwnKinds(this.choices), kind), colors });
+  }
+
+  removeKind(kind) {
+    this.change({ kinds: withoutGraphKind(graphOwnKinds(this.choices), kind.id) });
+  }
+
+  // Every choice back to its default, the list of kinds too
   reset() {
     this.plugin.settings[GRAPH_CHOICES_KEY] = {};
+    this.plugin.settingTab.drawFileTypes();
     this.redrawAll();
     this.saveSoon();
   }
@@ -1634,5 +1916,1961 @@ class GraphFileTypes {
     this.plugin
       .saveData(this.plugin.settings)
       .catch((error) => console.error(`${this.plugin.manifest.name}: could not save`, error));
+  }
+}
+
+/* 3D graph (2026-12-26).
+
+   A graph tab like Obsidian's, in three dimensions, global or local.
+
+   How it works: Obsidian's graph view is a GraphEngine (filters, groups,
+   panel, time-lapse, clicks, hover previews, menus) that hands its nodes to
+   a renderer. graph3dViewClass() extends Obsidian's own view class and gives
+   its engine a Graph3dRenderer, which answers the same calls as the 2D
+   renderer. So every feature and setting of the 2D graph is Obsidian's own
+   code and works here too; the settings are shared with the 2D graph, except
+   the zoom. These are internal classes (read in the 1.15.1 app.js, same calls
+   in 1.16.2): coreGraphParts() checks them, and a tab that cannot be built
+   shows a message instead.
+
+   Kept smooth by four choices:
+   - the layout runs in a worker (graph3dWorker), never on the page's thread;
+   - each dot's position and size sit in a texture on the graphics card, and
+     a link is only a pair of dot numbers, so a frame sends the positions
+     once and draws all links in one call and all dots in another;
+   - between two layout steps the dots glide, so a slow step does not show;
+   - a frame is drawn only while something moves; a still graph costs nothing.
+
+   The parts: graph3dWorker (layout), Graph3dNode, Graph3dCamera,
+   Graph3dPainter (WebGL), Graph3dLabels (names, on a 2D canvas above),
+   Graph3dPointer (mouse and touch), Graph3dRenderer (joins them and answers
+   the engine), Graph3dViews (view types, commands, buttons). */
+
+/* The layout, run in a worker. It is written as one function because its
+   source text is what the worker gets (Graph3dRenderer.startWorker): it may
+   use nothing from outside. scope is the worker's `self`, or a stand-in with
+   postMessage and setTimeout in the tests.
+
+   The forces are the ones of Obsidian's own layout (sim.js, 1.15.1, d3-force)
+   with a third axis: a pull to the center on each axis, links as springs,
+   repulsion by 1/distance, and dots kept COLLIDE_RADIUS apart. Distant dots
+   repel as one group (Barnes-Hut), found through an octree. */
+function graph3dWorker(scope) {
+  const TICK_MS = 1000 / 60;
+  const ALPHA_MIN = 0.001; // the layout rests below this "temperature"
+  const ALPHA_DECAY = 1 - Math.pow(ALPHA_MIN, 1 / 300); // d3's default: 300 steps from 1 to rest
+  const VELOCITY_KEPT = 0.6; // share of the speed kept each step (d3's default)
+  const GROUP_RATIO_SQUARED = 0.81; // a cell seen under this (width / distance)² repels as one
+  const MIN_DISTANCE_SQUARED = 30 * 30; // sim.js: distanceMin(30)
+  const COLLIDE_DISTANCE = 2 * 60; // sim.js: radius(60) on each dot
+  const COLLIDE_STRENGTH = 0.5;
+  const MAX_DEPTH = 24; // dots at one spot stop splitting the octree here
+  const WARM_UP_MS = 350; // steps run before the first picture, so it opens already shaped
+
+  let count = 0;
+  let generation = 0;
+  let positions = new Float32Array(0);
+  let velocities = new Float32Array(0);
+  let links = new Uint32Array(0);
+  let linkCounts = new Uint32Array(0);
+  let alpha = 0;
+  let alphaTarget = 0;
+  let isWarm = false;
+  let isScheduled = false;
+  let held = null; // the dot the pointer holds: { index, x, y, z }
+  const forces = { centerStrength: 0.1, repelStrength: 1000, linkStrength: 1, linkDistance: 250 };
+  const spareBuffers = [];
+
+  // The octree: cell 1 is the root; a child is 0 (empty), a cell, or -(dot + 1)
+  let cellCapacity = 0;
+  let cellCount = 0;
+  let children = new Int32Array(0);
+  let cellWidths = new Float32Array(0);
+  let cellMasses = new Float32Array(0);
+  let cellCenters = new Float32Array(0); // center of mass, 3 numbers per cell
+  let sameSpot = new Int32Array(0); // dot -> next dot at the same spot, or -1
+  const stack = new Int32Array(8 * (MAX_DEPTH + 2));
+
+  function reserveCells(capacity) {
+    if (capacity <= cellCapacity) return;
+    const grownChildren = new Int32Array(capacity * 8);
+    grownChildren.set(children);
+    const grownWidths = new Float32Array(capacity);
+    grownWidths.set(cellWidths);
+    children = grownChildren;
+    cellWidths = grownWidths;
+    cellMasses = new Float32Array(capacity);
+    cellCenters = new Float32Array(capacity * 3);
+    cellCapacity = capacity;
+  }
+
+  function newCell(width) {
+    cellCount += 1;
+    if (cellCount >= cellCapacity) reserveCells(cellCapacity * 2);
+    children.fill(0, cellCount * 8, cellCount * 8 + 8);
+    cellWidths[cellCount] = width;
+    return cellCount;
+  }
+
+  const octantOf = (dot, x, y, z) =>
+    (positions[dot * 3] >= x ? 1 : 0) + (positions[dot * 3 + 1] >= y ? 2 : 0) + (positions[dot * 3 + 2] >= z ? 4 : 0);
+
+  function insertDot(dot, rootX, rootY, rootZ, rootHalf) {
+    let [cell, x, y, z, half] = [1, rootX, rootY, rootZ, rootHalf];
+    for (let depth = 0; ; depth++) {
+      const octant = octantOf(dot, x, y, z);
+      const slot = cell * 8 + octant;
+      const child = children[slot];
+      if (child === 0 || (child < 0 && depth >= MAX_DEPTH)) {
+        sameSpot[dot] = child === 0 ? -1 : -child - 1;
+        children[slot] = -(dot + 1);
+        return;
+      }
+      half /= 2;
+      x += octant & 1 ? half : -half;
+      y += octant & 2 ? half : -half;
+      z += octant & 4 ? half : -half;
+      if (child > 0) {
+        cell = child;
+        continue;
+      }
+      // A dot is already here: split the cell and move it one level down
+      const resident = -child - 1;
+      const inner = newCell(half * 2);
+      children[slot] = inner;
+      children[inner * 8 + octantOf(resident, x, y, z)] = child;
+      cell = inner;
+    }
+  }
+
+  // Mass and center of every cell; a child cell always has a higher number than its parent
+  function weighCells() {
+    for (let cell = cellCount; cell >= 1; cell--) {
+      let [mass, x, y, z] = [0, 0, 0, 0];
+      for (let slot = cell * 8; slot < cell * 8 + 8; slot++) {
+        const child = children[slot];
+        if (child > 0) {
+          const childMass = cellMasses[child];
+          mass += childMass;
+          x += cellCenters[child * 3] * childMass;
+          y += cellCenters[child * 3 + 1] * childMass;
+          z += cellCenters[child * 3 + 2] * childMass;
+        }
+        for (let dot = -child - 1; dot >= 0; dot = sameSpot[dot]) {
+          mass += 1;
+          x += positions[dot * 3];
+          y += positions[dot * 3 + 1];
+          z += positions[dot * 3 + 2];
+        }
+      }
+      cellMasses[cell] = mass;
+      cellCenters[cell * 3] = x / mass;
+      cellCenters[cell * 3 + 1] = y / mass;
+      cellCenters[cell * 3 + 2] = z / mass;
+    }
+  }
+
+  function buildTree() {
+    const low = [Infinity, Infinity, Infinity];
+    const high = [-Infinity, -Infinity, -Infinity];
+    for (let at = 0; at < count * 3; at++) {
+      const axis = at % 3;
+      low[axis] = Math.min(low[axis], positions[at]);
+      high[axis] = Math.max(high[axis], positions[at]);
+    }
+    const half = Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 1;
+    reserveCells(count * 2 + 16);
+    cellCount = 0;
+    newCell(half * 2);
+    for (let dot = 0; dot < count; dot++) {
+      insertDot(dot, (low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, half);
+    }
+    weighCells();
+  }
+
+  // Push one dot away from another dot: the repulsion, and more while they overlap
+  function repelFromDot(at, other, repulsion) {
+    let dx = positions[at] - positions[other * 3];
+    let dy = positions[at + 1] - positions[other * 3 + 1];
+    let dz = positions[at + 2] - positions[other * 3 + 2];
+    if (dx === 0 && dy === 0 && dz === 0) {
+      // Two dots at one spot: any direction, as long as it is not the same one every time
+      dx = Math.random() - 0.5;
+      dy = Math.random() - 0.5;
+      dz = Math.random() - 0.5;
+    }
+    const squared = dx * dx + dy * dy + dz * dz;
+    // d3: under the minimum distance the force stops growing
+    let push = repulsion / (squared < MIN_DISTANCE_SQUARED ? Math.sqrt(MIN_DISTANCE_SQUARED * squared) : squared);
+    if (squared < COLLIDE_DISTANCE * COLLIDE_DISTANCE) {
+      const distance = Math.sqrt(squared);
+      push += ((COLLIDE_DISTANCE - distance) / distance) * COLLIDE_STRENGTH * 0.5 * Math.min(1, alpha * 4);
+    }
+    velocities[at] += dx * push;
+    velocities[at + 1] += dy * push;
+    velocities[at + 2] += dz * push;
+  }
+
+  function repel(dot, repulsion) {
+    const at = dot * 3;
+    let depth = 0;
+    stack[depth++] = 1;
+    while (depth > 0) {
+      const cell = stack[--depth];
+      const dx = positions[at] - cellCenters[cell * 3];
+      const dy = positions[at + 1] - cellCenters[cell * 3 + 1];
+      const dz = positions[at + 2] - cellCenters[cell * 3 + 2];
+      const squared = dx * dx + dy * dy + dz * dz;
+      const width = cellWidths[cell];
+      const reach = COLLIDE_DISTANCE + width * 1.75; // a cell's corner is at most √3 widths away
+      if (width * width < squared * GROUP_RATIO_SQUARED && squared > reach * reach) {
+        const push = (repulsion * cellMasses[cell]) / squared;
+        velocities[at] += dx * push;
+        velocities[at + 1] += dy * push;
+        velocities[at + 2] += dz * push;
+        continue;
+      }
+      for (let slot = cell * 8; slot < cell * 8 + 8; slot++) {
+        const child = children[slot];
+        if (child > 0) stack[depth++] = child;
+        for (let other = -child - 1; other >= 0; other = sameSpot[other]) {
+          if (other !== dot) repelFromDot(at, other, repulsion);
+        }
+      }
+    }
+  }
+
+  // d3's link force: the end with fewer links moves more, and hubs are pulled softly
+  function pullLinks() {
+    for (let at = 0; at < links.length; at += 2) {
+      const source = links[at] * 3;
+      const target = links[at + 1] * 3;
+      const dx = positions[target] + velocities[target] - positions[source] - velocities[source];
+      const dy = positions[target + 1] + velocities[target + 1] - positions[source + 1] - velocities[source + 1];
+      const dz = positions[target + 2] + velocities[target + 2] - positions[source + 2] - velocities[source + 2];
+      const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-3;
+      const sourceLinks = linkCounts[links[at]];
+      const targetLinks = linkCounts[links[at + 1]];
+      const strength = forces.linkStrength / Math.min(sourceLinks, targetLinks);
+      const pull = ((length - forces.linkDistance) / length) * alpha * strength;
+      const targetShare = sourceLinks / (sourceLinks + targetLinks);
+      velocities[target] -= dx * pull * targetShare;
+      velocities[target + 1] -= dy * pull * targetShare;
+      velocities[target + 2] -= dz * pull * targetShare;
+      velocities[source] += dx * pull * (1 - targetShare);
+      velocities[source + 1] += dy * pull * (1 - targetShare);
+      velocities[source + 2] += dz * pull * (1 - targetShare);
+    }
+  }
+
+  function step() {
+    alpha += (alphaTarget - alpha) * ALPHA_DECAY;
+    buildTree();
+    const repulsion = Math.max(forces.repelStrength, 1) * alpha;
+    for (let dot = 0; dot < count; dot++) repel(dot, repulsion);
+    pullLinks();
+    for (let at = 0; at < count * 3; at++) {
+      velocities[at] = (velocities[at] - positions[at] * forces.centerStrength * alpha) * VELOCITY_KEPT;
+      positions[at] += velocities[at];
+    }
+    if (held && held.index < count) {
+      positions.set([held.x, held.y, held.z], held.index * 3);
+      velocities.fill(0, held.index * 3, held.index * 3 + 3);
+    }
+  }
+
+  function sendPositions() {
+    let copy = spareBuffers.pop();
+    if (copy?.length !== positions.length) copy = new Float32Array(positions.length);
+    copy.set(positions);
+    // Handed over, not copied; the page sends it back once read ("buffer")
+    scope.postMessage({ generation, positions: copy }, [copy.buffer]);
+  }
+
+  function run() {
+    isScheduled = false;
+    if (count === 0) return;
+    const start = Date.now();
+    do step();
+    while (!isWarm && alpha > ALPHA_MIN && Date.now() - start < WARM_UP_MS);
+    isWarm = true;
+    sendPositions();
+    if (alpha > ALPHA_MIN || alphaTarget > 0) schedule(Math.max(0, TICK_MS - (Date.now() - start)));
+  }
+
+  function schedule(delay) {
+    if (isScheduled) return;
+    isScheduled = true;
+    scope.setTimeout(run, delay);
+  }
+
+  function heatUp(least) {
+    alpha = Math.max(alpha, least);
+    schedule(0);
+  }
+
+  // A new set of dots and links; a dot that was there before keeps its place and speed
+  function setGraph(message) {
+    const { previous, starts } = message;
+    const oldPositions = positions;
+    const oldVelocities = velocities;
+    generation = message.generation;
+    count = previous.length;
+    positions = new Float32Array(starts);
+    velocities = new Float32Array(count * 3);
+    for (let dot = 0; dot < count; dot++) {
+      const old = previous[dot] * 3;
+      if (old < 0) continue;
+      positions.set(oldPositions.subarray(old, old + 3), dot * 3);
+      velocities.set(oldVelocities.subarray(old, old + 3), dot * 3);
+    }
+    links = message.links;
+    linkCounts = new Uint32Array(count);
+    for (const dot of links) linkCounts[dot] += 1;
+    sameSpot = new Int32Array(count).fill(-1);
+    held = null;
+    heatUp(isWarm ? 0.3 : 1); // 0.3: what Obsidian's renderer asks for after a change
+  }
+
+  scope.onmessage = ({ data }) => {
+    if (data.type === "graph") setGraph(data);
+    else if (data.type === "buffer") spareBuffers.splice(0, Infinity, data.positions);
+    else if (data.type === "forces") {
+      Object.assign(forces, data.forces);
+      if (count > 0) heatUp(0.3);
+    } else if (data.type === "hold") {
+      held = data.held;
+      alphaTarget = held ? 0.3 : 0; // while a dot is dragged the others follow it
+      heatUp(held ? 0.3 : 0);
+    }
+  };
+}
+
+// ---- 3D graph: numbers ----
+const GRAPH3D_TYPES = { graph: "graph-3d", localgraph: "localgraph-3d" }; // Obsidian's view type -> ours
+const GRAPH3D_ICON = "rotate-3d";
+const GRAPH3D_FIELD_OF_VIEW = Math.PI / 4;
+const GRAPH3D_MAX_PITCH = 1.55; // just under straight up or down, where left and right would flip
+const GRAPH3D_MIN_DISTANCE = 60; // nearer than this, zooming in moves forward instead
+const GRAPH3D_MAX_DISTANCE = 200000;
+const GRAPH3D_TURN_PER_PX = 0.006; // radians
+const GRAPH3D_ZOOM_PER_NOTCH = 1.25; // one wheel notch (120)
+const GRAPH3D_WHEEL_LINE_PX = 40; // deltaMode 1 counts lines
+const GRAPH3D_WHEEL_PAGE_PX = 800; // deltaMode 2 counts pages
+const GRAPH3D_CLICK_SLOP_PX = 5; // a press that moves less is a click (as in Obsidian's renderer)
+const GRAPH3D_PICK_SLACK_PX = 5; // a dot reacts this far around it, so small ones can be hit
+const GRAPH3D_MAX_PIXEL_RATIO = 2; // sharper than this costs a lot and shows nothing
+const GRAPH3D_TEXTURE_WIDTH = 1024; // dots per texture row; the shaders use the same number
+const GRAPH3D_FADED = 0.12; // what stays of a dot or link that is not lit
+const GRAPH3D_FAR_FADE = 0.7; // how much of the color the farthest dots lose, as depth cue
+const GRAPH3D_LINE_OPACITY = 0.5; // links overlap much more in depth than on a plane
+const GRAPH3D_MAX_LABELS = 70;
+const GRAPH3D_LABEL_PX = 13;
+const GRAPH3D_LABEL_LETTERS = 36; // a longer name is cut, except on the hovered dot
+const GRAPH3D_FIT_SHARE = 0.96; // "fit" shows this share of the dots; a few far orphans do not count
+const GRAPH3D_REST = 0.05; // units: a glide shorter than this is over
+
+// The part of the way covered in `ms`, for a move that covers 63% of it every `slowness` ms
+const glideShare = (ms, slowness) => 1 - Math.exp(-ms / slowness);
+
+// The camera's axes in the graph's space: right, up, and back (from the target to the eye)
+function graph3dAxes(yaw, pitch) {
+  const [sinYaw, cosYaw, sinPitch, cosPitch] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)];
+  return {
+    right: [cosYaw, 0, -sinYaw],
+    up: [-sinPitch * sinYaw, cosPitch, -sinPitch * cosYaw],
+    back: [cosPitch * sinYaw, sinPitch, cosPitch * cosYaw],
+  };
+}
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/* Middle and radius of the ball around most dots (GRAPH3D_FIT_SHARE of
+   them), so a few far ones do not make the rest tiny */
+function graph3dBounds(positions, count) {
+  if (count === 0) return { center: [0, 0, 0], radius: 1 };
+  const center = [0, 0, 0];
+  for (let at = 0; at < count * 4; at += 4) {
+    for (let axis = 0; axis < 3; axis++) center[axis] += positions[at + axis] / count;
+  }
+  const distances = new Float32Array(count);
+  for (let index = 0; index < count; index++) {
+    const at = index * 4;
+    distances[index] = Math.hypot(positions[at] - center[0], positions[at + 1] - center[1], positions[at + 2] - center[2]);
+  }
+  distances.sort();
+  return { center, radius: Math.max(distances[Math.floor((count - 1) * GRAPH3D_FIT_SHARE)], 100) };
+}
+
+// A random point in a ball of this radius, evenly spread
+function randomInBall(radius) {
+  const height = Math.random() * 2 - 1;
+  const angle = Math.random() * 2 * Math.PI;
+  const flat = Math.sqrt(1 - height * height);
+  const distance = radius * Math.cbrt(Math.random());
+  return [distance * flat * Math.cos(angle), distance * height, distance * flat * Math.sin(angle)];
+}
+
+/* A dot. The fields and methods Obsidian's engine and GraphFileTypesTab read
+   have the names and results of its own GraphNode (1.15.1 app.js). */
+class Graph3dNode {
+  constructor(renderer, id, type) {
+    this.renderer = renderer;
+    this.id = id;
+    this.type = type;
+    this.color = null; // { a, rgb } of a color group or a file kind
+    this.weight = 0;
+    this.index = -1; // its place in the arrays and textures
+    this.forward = Object.create(null); // id -> link that starts here
+    this.reverse = Object.create(null); // id -> link that ends here
+    this.labelOpacity = 0;
+  }
+
+  getSize() {
+    return this.renderer.fNodeSizeMult * Math.max(8, Math.min(Math.sqrt(this.weight + 1) * 3, 30));
+  }
+
+  getRelated() {
+    return [...Object.keys(this.forward), ...Object.keys(this.reverse)];
+  }
+
+  getDisplayText() {
+    const name = this.type === "tag" ? this.id : this.id.slice(this.id.lastIndexOf("/") + 1);
+    return name.replace(/\.md$/, "");
+  }
+
+  getFillColor() {
+    const { colors } = this.renderer;
+    if (this.type === "focused" && colors.fillFocused.a > 0) return colors.fillFocused;
+    if (this.color && this.type !== "focused") return this.color;
+    const typeColors = { tag: colors.fillTag, unresolved: colors.fillUnresolved, attachment: colors.fillAttachment };
+    return typeColors[this.type] ?? colors.fill;
+  }
+}
+
+/* Where the graph is seen from: an eye circling a target point. Each value
+   has a goal it glides to, so every move is smooth. Pixels are the canvas's
+   own (device pixels). */
+class Graph3dCamera {
+  constructor() {
+    this.now = { yaw: 0.6, pitch: 0.35, distance: 3000, target: [0, 0, 0] };
+    this.goal = { yaw: 0.6, pitch: 0.35, distance: 3000, target: [0, 0, 0] };
+    this.spin = [0, 0]; // yaw and pitch per ms, left over after a drag is let go
+    this.resize(1, 1);
+    this.updateAxes();
+  }
+
+  resize(width, height) {
+    this.width = width;
+    this.height = height;
+    // Pixels per unit at distance 1, from the shorter side, so a narrow tab fits the graph too
+    this.focal = Math.min(width, height) / 2 / Math.tan(GRAPH3D_FIELD_OF_VIEW / 2);
+  }
+
+  updateAxes() {
+    Object.assign(this, graph3dAxes(this.now.yaw, this.now.pitch));
+  }
+
+  // Pixels per unit at the target
+  get scale() {
+    return this.focal / this.now.distance;
+  }
+
+  turn(yaw, pitch) {
+    this.goal.yaw += yaw;
+    this.goal.pitch = Math.max(-GRAPH3D_MAX_PITCH, Math.min(GRAPH3D_MAX_PITCH, this.goal.pitch + pitch));
+  }
+
+  // Move the target by pixels on the screen, so what is under the pointer follows it
+  pan(x, y) {
+    const units = this.goal.distance / this.focal;
+    for (let axis = 0; axis < 3; axis++) this.goal.target[axis] += (-x * this.right[axis] + y * this.up[axis]) * units;
+  }
+
+  /* Zoom by a factor (under 1: nearer) towards a point in the graph. Past
+     the nearest distance the target moves on, so one can fly through. */
+  zoom(factor, towards) {
+    const { goal } = this;
+    const wanted = goal.distance * factor;
+    if (factor < 1 && towards) {
+      for (let axis = 0; axis < 3; axis++) goal.target[axis] += (towards[axis] - goal.target[axis]) * (1 - factor);
+    }
+    if (wanted < GRAPH3D_MIN_DISTANCE) {
+      for (let axis = 0; axis < 3; axis++) goal.target[axis] -= this.back[axis] * (GRAPH3D_MIN_DISTANCE - wanted);
+    }
+    goal.distance = Math.max(GRAPH3D_MIN_DISTANCE, Math.min(GRAPH3D_MAX_DISTANCE, wanted));
+  }
+
+  lookAt(target, distance) {
+    this.goal.target = [...target];
+    this.goal.distance = distance;
+    this.spin = [0, 0];
+  }
+
+  fit({ center, radius }) {
+    this.lookAt(center, (radius * 1.15) / Math.sin(GRAPH3D_FIELD_OF_VIEW / 2));
+  }
+
+  jumpToGoal() {
+    this.now = { ...this.goal, target: [...this.goal.target] };
+    this.updateAxes();
+  }
+
+  // One frame of gliding; false once the camera rests
+  advance(ms) {
+    const { now, goal, spin } = this;
+    if (spin[0] !== 0 || spin[1] !== 0) {
+      this.turn(spin[0] * ms, spin[1] * ms);
+      const kept = Math.exp(-ms / 260);
+      this.spin = Math.hypot(...spin) * kept < 2e-5 ? [0, 0] : [spin[0] * kept, spin[1] * kept];
+    }
+    const turnShare = glideShare(ms, 45);
+    const moveShare = glideShare(ms, 110);
+    now.yaw += (goal.yaw - now.yaw) * turnShare;
+    now.pitch += (goal.pitch - now.pitch) * turnShare;
+    now.distance += (goal.distance - now.distance) * moveShare;
+    let left = Math.abs(goal.distance - now.distance);
+    for (let axis = 0; axis < 3; axis++) {
+      now.target[axis] += (goal.target[axis] - now.target[axis]) * moveShare;
+      left += Math.abs(goal.target[axis] - now.target[axis]);
+    }
+    this.updateAxes();
+    const turnLeft = Math.abs(goal.yaw - now.yaw) + Math.abs(goal.pitch - now.pitch);
+    return turnLeft > 1e-4 || left > now.distance * 1e-4;
+  }
+
+  // A graph point as [x, y, depth]: pixels from the top left, and units in front of the eye
+  project(x, y, z) {
+    const { target, distance } = this.now;
+    const from = [x - target[0], y - target[1], z - target[2]];
+    const depth = distance - dot3(from, this.back);
+    const scale = this.focal / depth;
+    return [this.width / 2 + dot3(from, this.right) * scale, this.height / 2 - dot3(from, this.up) * scale, depth];
+  }
+
+  // The graph point under a pixel at a depth (default: the target's)
+  unproject(x, y, depth = this.now.distance) {
+    const { target, distance } = this.now;
+    const units = depth / this.focal;
+    const right = (x - this.width / 2) * units;
+    const up = (this.height / 2 - y) * units;
+    return target.map((value, axis) => value + this.right[axis] * right + this.up[axis] * up + this.back[axis] * (distance - depth));
+  }
+}
+
+// ---- 3D graph: shaders ----
+/* Shared by the three programs. A dot's data sits in two textures, one texel
+   per dot: places (x, y, z, radius) and looks (red, green, blue, lit). eye()
+   gives the point as the eye sees it: x right, y up, z towards the viewer. */
+const GRAPH3D_SHADER_HEAD = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D places;
+uniform sampler2D looks;
+uniform mat3 axes;
+uniform vec3 target;
+uniform float distanceToTarget;
+uniform float focal;
+uniform vec2 viewport;
+uniform float sizeScale;
+uniform float fade;
+uniform vec2 haze;
+uniform vec3 background;
+uniform int focus;
+
+ivec2 texelOf(int dot) { return ivec2(dot % ${GRAPH3D_TEXTURE_WIDTH}, dot / ${GRAPH3D_TEXTURE_WIDTH}); }
+vec3 eye(vec3 place) { return (place - target) * axes - vec3(0.0, 0.0, distanceToTarget); }
+// The nearest visible depth, 2% of the way to the target
+float near() { return max(distanceToTarget * 0.02, 1.0); }
+vec4 onScreen(vec3 seen) {
+  float far = distanceToTarget * 50.0 + 100000.0;
+  float depth = (seen.z * (far + near()) + 2.0 * far * near()) / (near() - far);
+  return vec4(seen.xy * focal * 2.0 / viewport, depth, -seen.z);
+}
+// 1 for the nearest dots, down to what GRAPH3D_FAR_FADE leaves for the farthest
+float clearness(float depth) { return 1.0 - ${GRAPH3D_FAR_FADE.toFixed(2)} * smoothstep(haze.x, haze.y, depth); }
+`;
+
+/* A dot is a square facing the viewer, cut to a disc and shaded as a ball.
+   gl_InstanceID is the dot, gl_VertexID one of the square's 4 corners. */
+const GRAPH3D_DOT_VERTEX = `${GRAPH3D_SHADER_HEAD}
+uniform vec3 focusColor;
+out vec2 fromCenter;
+flat out float radius;
+flat out vec3 color;
+flat out float hasRing;
+void main() {
+  vec4 place = texelFetch(places, texelOf(gl_InstanceID), 0);
+  vec4 look = texelFetch(looks, texelOf(gl_InstanceID), 0);
+  vec3 seen = eye(place.xyz);
+  bool isFocus = gl_InstanceID == focus && fade > 0.0;
+  radius = max(place.w * sizeScale * focal / -seen.z, 1.3);
+  hasRing = isFocus ? 1.0 : 0.0;
+  float shown = mix(1.0, look.a > 0.5 ? 1.0 : ${GRAPH3D_FADED.toFixed(2)}, fade);
+  // A lit dot stays clear however far it is
+  float clear = mix(clearness(-seen.z), 1.0, look.a > 0.5 ? fade * 0.8 : 0.0);
+  color = mix(background, isFocus ? focusColor : look.rgb, shown * clear);
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  fromCenter = corner * (radius + 4.0);
+  if (-seen.z < near()) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  gl_Position = onScreen(seen);
+  // The square stands at the front of the ball, so links to the far side do not cross it
+  vec4 front = onScreen(seen + vec3(0.0, 0.0, min(place.w * sizeScale, -seen.z - near())));
+  gl_Position.z = front.z / front.w * gl_Position.w;
+  gl_Position.xy += fromCenter * 2.0 / viewport * gl_Position.w;
+}`;
+const GRAPH3D_DOT_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 fromCenter;
+flat in float radius;
+flat in vec3 color;
+flat in float hasRing;
+uniform vec3 ringColor;
+out vec4 result;
+void main() {
+  float away = length(fromCenter);
+  float edge = radius + hasRing * 3.0;
+  float cover = clamp(edge - away + 0.5, 0.0, 1.0);
+  if (cover <= 0.0) discard;
+  float bulge = sqrt(max(0.0, 1.0 - away * away / (radius * radius)));
+  // Light from the upper left, soft enough to keep the group's color readable
+  float light = 0.74 + 0.26 * bulge + 0.12 * dot(fromCenter / radius, vec2(-0.6, 0.8));
+  vec3 ball = color * mix(1.0, light, clamp(radius / 4.0, 0.0, 1.0));
+  // The cover becomes how many of the pixel's samples are drawn (alpha to coverage)
+  result = vec4(away > radius + 1.0 ? ringColor : ball, cover);
+}`;
+
+/* A link is a strip of 4 corners between its two dots, always the same
+   width on screen; it ends at the edge of its dots, as in the 2D graph. */
+const GRAPH3D_LINK_BODY = `${GRAPH3D_SHADER_HEAD}
+layout(location = 0) in uvec2 ends;
+uniform float lineWidth;
+uniform bool isFocusOnly;
+uniform vec4 lineColor;
+uniform vec4 focusColor;
+out vec4 color;
+bool linkEnds(out vec3 start, out vec3 stop) {
+  vec4 startPlace = texelFetch(places, texelOf(int(ends.x)), 0);
+  vec4 stopPlace = texelFetch(places, texelOf(int(ends.y)), 0);
+  start = eye(startPlace.xyz);
+  stop = eye(stopPlace.xyz);
+  vec3 way = stop - start;
+  float span = length(way);
+  float startRadius = startPlace.w * sizeScale;
+  float stopRadius = stopPlace.w * sizeScale;
+  if (span <= startRadius + stopRadius) return false;
+  /* The link leaves its dot at the edge one sees, not at the ball's surface:
+     a link coming towards the viewer would else be drawn across the ball.
+     The flatter the way on the screen, the longer the part left out. */
+  float flatness = max(length(way.xy) / span, 0.05);
+  float startCut = startRadius / flatness;
+  float stopCut = stopRadius / flatness;
+  if (startCut + stopCut >= span) return false;
+  start += way / span * startCut;
+  stop -= way / span * stopCut;
+  // Cut at the nearest visible depth: behind the eye a line would flip over
+  float limit = -near();
+  if (start.z > limit && stop.z > limit) return false;
+  if (start.z > limit) start = mix(start, stop, (start.z - limit) / (start.z - stop.z));
+  else if (stop.z > limit) stop = mix(stop, start, (stop.z - limit) / (stop.z - start.z));
+  return true;
+}
+vec4 linkColor(vec4 plain, float depth) {
+  int first = int(ends.x);
+  int second = int(ends.y);
+  bool isFocus = focus >= 0 && (first == focus || second == focus);
+  bool isLit = focus >= 0 ? isFocus : texelFetch(looks, texelOf(first), 0).a > 0.5 && texelFetch(looks, texelOf(second), 0).a > 0.5;
+  float shown = mix(1.0, isLit ? 1.0 : ${(GRAPH3D_FADED / 2).toFixed(3)}, fade);
+  float strength = plain.a * ${GRAPH3D_LINE_OPACITY.toFixed(2)} * shown * clearness(depth);
+  vec4 quiet = vec4(plain.rgb, strength);
+  return isFocus ? mix(quiet, focusColor, fade) : quiet;
+}
+void hide() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  color = vec4(0.0);
+}
+`;
+const GRAPH3D_LINE_VERTEX = `${GRAPH3D_LINK_BODY}
+void main() {
+  vec3 start;
+  vec3 stop;
+  if (!linkEnds(start, stop)) { hide(); return; }
+  bool atStart = gl_VertexID < 2;
+  vec4 startSpot = onScreen(start);
+  vec4 stopSpot = onScreen(stop);
+  vec2 along = (stopSpot.xy / stopSpot.w - startSpot.xy / startSpot.w) * viewport;
+  along = normalize(along + vec2(1e-6));
+  vec2 side = vec2(-along.y, along.x) * ((gl_VertexID & 1) == 0 ? 1.0 : -1.0);
+  gl_Position = atStart ? startSpot : stopSpot;
+  // Thinner than one pixel cannot be drawn: the line gets fainter instead
+  gl_Position.xy += side * max(lineWidth, 1.0) / viewport * gl_Position.w;
+  color = linkColor(lineColor, atStart ? -start.z : -stop.z);
+  color.a *= min(lineWidth, 1.0);
+}`;
+// The arrow of Obsidian's 2D graph: tip at the target's edge, two halves with a notch
+const GRAPH3D_ARROW_VERTEX = `${GRAPH3D_LINK_BODY}
+uniform float arrowScale;
+const vec2 shape[6] = vec2[6](vec2(0, 0), vec2(-4, -2), vec2(-3, 0), vec2(0, 0), vec2(-3, 0), vec2(-4, 2));
+void main() {
+  vec3 start;
+  vec3 stop;
+  if (!linkEnds(start, stop)) { hide(); return; }
+  vec4 startSpot = onScreen(start);
+  vec4 stopSpot = onScreen(stop);
+  vec2 along = (stopSpot.xy / stopSpot.w - startSpot.xy / startSpot.w) * viewport / 2.0;
+  vec2 corner = shape[gl_VertexID] * arrowScale;
+  // No room for an arrow between the two dots
+  if (length(along) < arrowScale * 4.0) { hide(); return; }
+  along = normalize(along);
+  gl_Position = stopSpot;
+  gl_Position.xy += (along * corner.x + vec2(-along.y, along.x) * corner.y) * 2.0 / viewport * gl_Position.w;
+  color = linkColor(lineColor, -stop.z);
+}`;
+const GRAPH3D_LINK_FRAGMENT = `#version 300 es
+precision highp float;
+in vec4 color;
+out vec4 result;
+void main() {
+  if (color.a <= 0.002) discard;
+  result = color;
+}`;
+
+// 0xrrggbb as three 0-1 numbers
+const rgbParts = (rgb) => [((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255];
+
+/* Draws the graph with WebGL2 on one canvas. It holds only what is on the
+   graphics card; setDots() and setLinks() fill it, draw() uses it. */
+class Graph3dPainter {
+  constructor(canvas) {
+    this.canvas = canvas;
+    // alpha: false, since dots fade towards the background's color, not to transparent
+    this.gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+    if (!this.gl) throw new Error("WebGL2 is not available");
+    this.buildPrograms();
+    this.dotCount = 0;
+    this.textureRows = 0;
+    this.lineCount = 0;
+    this.arrowCount = 0;
+  }
+
+  buildPrograms() {
+    const { gl } = this;
+    this.dots = this.buildProgram(GRAPH3D_DOT_VERTEX, GRAPH3D_DOT_FRAGMENT);
+    this.lines = this.buildProgram(GRAPH3D_LINE_VERTEX, GRAPH3D_LINK_FRAGMENT);
+    this.arrows = this.buildProgram(GRAPH3D_ARROW_VERTEX, GRAPH3D_LINK_FRAGMENT);
+    this.dotArray = gl.createVertexArray(); // no attributes: the shader reads everything from the textures
+    this.lineArray = this.buildLinkArray();
+    this.arrowArray = this.buildLinkArray();
+    this.places = this.buildTexture();
+    this.looks = this.buildTexture();
+  }
+
+  // { program, at(name) }: at() looks a uniform's location up once
+  buildProgram(vertexSource, fragmentSource) {
+    const { gl } = this;
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(`3D graph shader: ${gl.getShaderInfoLog(shader)}`);
+      }
+    }
+    gl.linkProgram(program);
+    const locations = new Map();
+    const at = (name) => {
+      if (!locations.has(name)) locations.set(name, gl.getUniformLocation(program, name));
+      return locations.get(name);
+    };
+    return { program, at };
+  }
+
+  buildLinkArray() {
+    const { gl } = this;
+    const array = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 0, 0);
+    gl.vertexAttribDivisor(0, 1); // the same pair of dots for all corners of a link
+    gl.bindVertexArray(null);
+    return { array, buffer };
+  }
+
+  buildTexture() {
+    const { gl } = this;
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return texture;
+  }
+
+  // Room for this many dots; both arrays are then sent whole rows at a time
+  reserveDots(count) {
+    const { gl } = this;
+    this.dotCount = count;
+    this.textureRows = Math.max(1, Math.ceil(count / GRAPH3D_TEXTURE_WIDTH));
+    gl.bindTexture(gl.TEXTURE_2D, this.places);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, GRAPH3D_TEXTURE_WIDTH, this.textureRows, 0, gl.RGBA, gl.FLOAT, null);
+    gl.bindTexture(gl.TEXTURE_2D, this.looks);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, GRAPH3D_TEXTURE_WIDTH, this.textureRows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
+  // places: Float32Array, 4 numbers per dot; looks: Uint8Array, 4 per dot; both padded to whole rows
+  sendPlaces(places) {
+    this.sendTexture(this.places, this.gl.FLOAT, places);
+  }
+
+  sendLooks(looks) {
+    this.sendTexture(this.looks, this.gl.UNSIGNED_BYTE, looks);
+  }
+
+  sendTexture(texture, type, data) {
+    const { gl } = this;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GRAPH3D_TEXTURE_WIDTH, this.textureRows, gl.RGBA, type, data);
+  }
+
+  // Pairs of dot numbers: the links drawn as lines (one per pair of dots), and all of them for the arrows
+  setLinks(linePairs, arrowPairs) {
+    const { gl } = this;
+    this.lineCount = linePairs.length / 2;
+    this.arrowCount = arrowPairs.length / 2;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineArray.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, linePairs, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.arrowArray.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, arrowPairs, gl.STATIC_DRAW);
+  }
+
+  /* One frame. look: { camera, sizeScale, fade, focus, haze, background,
+     colors, lineWidth, hasArrows }; colors are the renderer's { a, rgb }. */
+  draw(look) {
+    const { gl, canvas } = this;
+    const { colors } = look;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(...rgbParts(look.background), 1);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (this.dotCount === 0) return;
+    gl.enable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.looks);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.places);
+
+    // Dots first: solid, they hide the links behind them
+    this.useProgram(this.dots, look);
+    gl.uniform3fv(this.dots.at("focusColor"), rgbParts(colors.fillHighlight.rgb));
+    gl.uniform3fv(this.dots.at("ringColor"), rgbParts(colors.circle.rgb));
+    gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    gl.bindVertexArray(this.dotArray);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.dotCount);
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this.useProgram(this.lines, look);
+    this.setLinkColors(this.lines, colors.line, colors.lineHighlight);
+    gl.uniform1f(this.lines.at("lineWidth"), look.lineWidth);
+    gl.bindVertexArray(this.lineArray.array);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.lineCount);
+    if (look.hasArrows) {
+      this.useProgram(this.arrows, look);
+      this.setLinkColors(this.arrows, colors.arrow, colors.lineHighlight);
+      gl.uniform1f(this.arrows.at("arrowScale"), 2 * Math.sqrt(look.lineWidth));
+      gl.bindVertexArray(this.arrowArray.array);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.arrowCount);
+    }
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+  }
+
+  setLinkColors({ at }, plain, highlight) {
+    this.gl.uniform4f(at("lineColor"), ...rgbParts(plain.rgb), plain.a);
+    this.gl.uniform4f(at("focusColor"), ...rgbParts(highlight.rgb), highlight.a);
+  }
+
+  // The uniforms all three programs share (GRAPH3D_SHADER_HEAD)
+  useProgram({ program, at }, { camera, sizeScale, fade, focus, haze, background }) {
+    const { gl } = this;
+    gl.useProgram(program);
+    gl.uniform1i(at("places"), 0);
+    gl.uniform1i(at("looks"), 1);
+    gl.uniformMatrix3fv(at("axes"), false, [...camera.right, ...camera.up, ...camera.back]);
+    gl.uniform3fv(at("target"), camera.now.target);
+    gl.uniform1f(at("distanceToTarget"), camera.now.distance);
+    gl.uniform1f(at("focal"), camera.focal);
+    gl.uniform2f(at("viewport"), camera.width, camera.height);
+    gl.uniform1f(at("sizeScale"), sizeScale);
+    gl.uniform1f(at("fade"), fade);
+    gl.uniform1i(at("focus"), focus);
+    gl.uniform2f(at("haze"), ...haze);
+    gl.uniform3fv(at("background"), rgbParts(background));
+  }
+
+  // Free the graphics card at once; the browser allows only a few of these canvases
+  destroy() {
+    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}
+
+/* The names of the dots, on a 2D canvas over the graph. Names overlap badly
+   in depth, so the nearest ones are placed first and one that would cover
+   another is left out; each fades in and out, so nothing blinks. */
+class Graph3dLabels {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.context = canvas.getContext("2d");
+    this.isEmpty = true;
+  }
+
+  /* Draw the names for this frame; true while one is still fading.
+     look: { ms, pixelRatio, font, textColor, background, isLit(node), fade } */
+  draw(nodes, places, renderer, look) {
+    const { context, canvas } = this;
+    const { camera } = renderer;
+    const focus = renderer.getHighlightNode();
+    const candidates = this.findCandidates(nodes, places, renderer, look);
+    if (!this.isEmpty) context.clearRect(0, 0, canvas.width, canvas.height);
+    this.isEmpty = true;
+
+    const taken = []; // boxes already covered by a name
+    let isFading = false;
+    const share = glideShare(look.ms, 90);
+    context.textAlign = "center";
+    context.textBaseline = "top";
+    context.lineJoin = "round";
+    for (const { node, x, y, radius, wanted } of candidates) {
+      const isFocus = node === focus;
+      const size = (GRAPH3D_LABEL_PX + (isFocus ? 2 : 0)) * look.pixelRatio;
+      const text = this.textOf(node, isFocus);
+      context.font = `${isFocus ? 600 : 400} ${size}px ${look.font}`;
+      // Measured once and kept in font sizes; the hovered dot's bold, uncut name is measured each time
+      if (!isFocus) node.labelWidth ??= context.measureText(text).width / size;
+      const width = isFocus ? context.measureText(text).width : node.labelWidth * size;
+      const half = width / 2 + 4;
+      const top = y + radius + 4 * look.pixelRatio;
+      const box = [x - half, top, x + half, top + size * 1.2];
+      const isFree = isFocus || !taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
+      const aim = isFree && wanted > 0 && taken.length < GRAPH3D_MAX_LABELS ? wanted : 0;
+      if (aim > 0) taken.push(box);
+      node.labelOpacity += (aim - node.labelOpacity) * (isFocus ? 1 : share);
+      if (Math.abs(aim - node.labelOpacity) > 0.02) isFading = true;
+      else node.labelOpacity = aim;
+      if (node.labelOpacity <= 0.02) continue;
+      this.isEmpty = false;
+      context.globalAlpha = node.labelOpacity;
+      // A rim in the background's color keeps the name readable over links
+      context.lineWidth = 3 * look.pixelRatio;
+      context.strokeStyle = look.background;
+      context.strokeText(text, x, top);
+      context.fillStyle = look.textColor;
+      context.fillText(text, x, top);
+    }
+    context.globalAlpha = 1;
+    return isFading && camera.width > 1;
+  }
+
+  textOf(node, isWhole) {
+    const text = node.getDisplayText();
+    return isWhole || text.length <= GRAPH3D_LABEL_LETTERS ? text : `${text.slice(0, GRAPH3D_LABEL_LETTERS - 1)}…`;
+  }
+
+  /* The dots that want a name or still show one, nearest first. As in the
+     2D graph, a name appears only when one zooms in: as its dot grows on
+     screen, at the same size as there (textAlpha, 1.15.1 app.js), moved by
+     the Text fade slider. The hovered dot always has its name. */
+  findCandidates(nodes, places, renderer, look) {
+    const { camera } = renderer;
+    const { target, distance } = camera.now;
+    const { right, up, back, focal, width, height } = camera;
+    const focus = renderer.getHighlightNode();
+    const near = Math.max(distance * 0.02, 1);
+    // The depth where a name starts to show: farther dots are skipped without more math
+    const farthest = (focal / look.pixelRatio) * Math.pow(2, 1 - renderer.fTextShowMult);
+    const found = [];
+    for (const node of nodes) {
+      const at = node.index * 4;
+      const dx = places[at] - target[0];
+      const dy = places[at + 1] - target[1];
+      const dz = places[at + 2] - target[2];
+      const depth = distance - (dx * back[0] + dy * back[1] + dz * back[2]);
+      const isLit = look.isLit(node);
+      const isWanted = depth > near && (depth < farthest || node === focus);
+      if (!isWanted && node.labelOpacity === 0) continue;
+      const scale = focal / Math.max(depth, near);
+      const x = width / 2 + (dx * right[0] + dy * right[1] + dz * right[2]) * scale;
+      const y = height / 2 - (dx * up[0] + dy * up[1] + dz * up[2]) * scale;
+      const isOutside = x < -100 || y < -100 || x > width + 100 || y > height + 100;
+      let wanted = Math.max(0, Math.min(1, Math.log2(scale / look.pixelRatio) + 1 - renderer.fTextShowMult));
+      if (node === focus) wanted = 1;
+      else if (!isLit) wanted *= 1 - look.fade * (1 - GRAPH3D_FADED);
+      if (!isWanted || isOutside) wanted = 0;
+      if (isOutside) {
+        node.labelOpacity = 0;
+        continue;
+      }
+      // One already shown goes before a slightly nearer one, so names do not swap places while turning
+      const order = node === focus ? -1 : depth * (node.labelOpacity > 0 ? 0.8 : 1) * (isLit ? 0.1 : 1);
+      found.push({ node, x, y, radius: places[at + 3] * renderer.nodeScale * scale, wanted, order });
+    }
+    return found.sort((first, second) => first.order - second.order);
+  }
+}
+
+/* Mouse and touch on the 3D graph. Drag an empty spot to turn, with the
+   right or middle button, Shift or Ctrl to move; wheel to zoom towards the
+   pointer; drag a dot to pull it; click a dot to open it, Shift + click to
+   fly to it; double-click an empty spot to see everything. One finger turns,
+   two move and zoom. */
+class Graph3dPointer {
+  constructor(renderer, canvas) {
+    this.renderer = renderer;
+    this.canvas = canvas;
+    this.lastEvent = null; // the last mouse position over the canvas, or null
+    this.press = null; // the button held: { mode, node, x, y, time, hasMoved }
+    this.touches = new Map(); // pointer id -> its last event
+    const listen = (name, handler, options) => canvas.addEventListener(name, handler, options);
+    // As in Obsidian's renderer: a press must not take the focus, or the arrow keys stop working
+    listen("mousedown", (event) => event.preventDefault());
+    listen("pointerdown", (event) => this.onDown(event));
+    listen("pointermove", (event) => this.onMove(event));
+    listen("pointerup", (event) => this.onUp(event));
+    listen("pointercancel", (event) => this.onCancel(event));
+    listen("pointerleave", () => this.onLeave());
+    listen("wheel", (event) => this.onWheel(event), { passive: false });
+    listen("contextmenu", (event) => this.onMenu(event));
+    listen("dblclick", (event) => {
+      if (!this.nodeAt(event)) renderer.fit();
+    });
+  }
+
+  // Whether the pointer is busy with something else than pointing at dots
+  get isMoving() {
+    return this.press !== null && this.press.hasMoved;
+  }
+
+  nodeAt(event) {
+    return this.renderer.pick(...this.pixelOf(event));
+  }
+
+  /* The canvas pixel an event is over. Not from offsetX: on a scaled display
+     Electron (Obsidian 1.15.1, scale 1.75) divided it by the scale for a
+     simulated PointerEvent, though not for a MouseEvent. */
+  pixelOf(event) {
+    const box = this.canvas.getBoundingClientRect();
+    const { pixelRatio } = this.renderer;
+    return [(event.clientX - box.x) * pixelRatio, (event.clientY - box.y) * pixelRatio];
+  }
+
+  onDown(event) {
+    this.renderer.stopFollowing();
+    this.canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === "touch") {
+      this.touches.set(event.pointerId, event);
+      if (this.touches.size > 1) {
+        this.endHold();
+        this.press = null;
+        return;
+      }
+    }
+    const node = this.nodeAt(event);
+    const isMove = event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey;
+    let mode = isMove ? "pan" : "turn";
+    if (node) mode = event.button === 0 && !event.shiftKey ? "hold" : "none";
+    this.press = { mode, node, button: event.button, x: event.clientX, y: event.clientY, time: event.timeStamp, hasMoved: false };
+    this.renderer.camera.spin = [0, 0];
+  }
+
+  onMove(event) {
+    if (event.pointerType === "touch") {
+      if (this.touches.size > 1) this.pinch(event);
+      if (this.touches.has(event.pointerId)) this.touches.set(event.pointerId, event);
+    } else {
+      this.lastEvent = event;
+      this.renderer.changed();
+    }
+    const { press } = this;
+    if (!press || this.touches.size > 1) return;
+    const x = event.clientX - press.x;
+    const y = event.clientY - press.y;
+    if (!press.hasMoved && Math.hypot(x, y) < GRAPH3D_CLICK_SLOP_PX) return;
+    if (!press.hasMoved) this.setGrabbing(true);
+    press.hasMoved = true;
+    this.drag(event, press, x, y, Math.max(1, event.timeStamp - press.time));
+    Object.assign(press, { x: event.clientX, y: event.clientY, time: event.timeStamp });
+  }
+
+  drag(event, press, x, y, ms) {
+    const { renderer } = this;
+    const { camera, pixelRatio } = renderer;
+    if (press.mode === "turn") {
+      const turn = [-x * GRAPH3D_TURN_PER_PX, y * GRAPH3D_TURN_PER_PX];
+      camera.turn(...turn);
+      // The speed over the last moves, for the glide after the button is let go
+      camera.spin = [0, 0];
+      press.speed = (press.speed ?? [0, 0]).map((speed, axis) => speed * 0.6 + (turn[axis] / ms) * 0.4);
+    } else if (press.mode === "pan") {
+      camera.pan(x * pixelRatio, y * pixelRatio);
+    } else if (press.mode === "hold") {
+      renderer.holdNode(press.node, ...this.pixelOf(event));
+    }
+    renderer.changed();
+  }
+
+  // Two fingers: their middle moves the graph, their distance zooms it
+  pinch(event) {
+    const before = [...this.touches.values()].slice(0, 2);
+    const after = before.map((touch) => (touch.pointerId === event.pointerId ? event : touch));
+    const middle = (pair) => [(pair[0].clientX + pair[1].clientX) / 2, (pair[0].clientY + pair[1].clientY) / 2];
+    const gap = (pair) => Math.max(10, Math.hypot(pair[0].clientX - pair[1].clientX, pair[0].clientY - pair[1].clientY));
+    const { camera, pixelRatio } = this.renderer;
+    const [oldX, oldY] = middle(before);
+    const [newX, newY] = middle(after);
+    camera.pan((newX - oldX) * pixelRatio, (newY - oldY) * pixelRatio);
+    camera.zoom(gap(before) / gap(after));
+    this.renderer.changed();
+  }
+
+  onUp(event) {
+    this.touches.delete(event.pointerId);
+    const { press, renderer } = this;
+    this.press = null;
+    if (!press) return;
+    this.setGrabbing(false);
+    if (press.hasMoved) {
+      const hasStopped = event.timeStamp - press.time > 80; // held still before letting go: no glide
+      if (press.mode === "turn" && press.speed && !hasStopped) renderer.camera.spin = press.speed;
+      if (press.mode === "hold") renderer.releaseNode();
+      renderer.changed();
+      return;
+    }
+    // Middle click opens in a new tab, which the engine reads from the event
+    if (!press.node || press.button > 1) return;
+    if (event.shiftKey) renderer.flyTo(press.node);
+    else renderer.onNodeClick?.(event, press.node.id, press.node.type);
+  }
+
+  onCancel(event) {
+    this.touches.delete(event.pointerId);
+    this.endHold();
+    this.press = null;
+    this.setGrabbing(false);
+  }
+
+  onLeave() {
+    this.lastEvent = null;
+    this.renderer.changed();
+  }
+
+  endHold() {
+    if (this.press?.mode === "hold" && this.press.hasMoved) this.renderer.releaseNode();
+  }
+
+  onWheel(event) {
+    event.preventDefault();
+    this.renderer.stopFollowing();
+    const { renderer } = this;
+    const unit = { 1: GRAPH3D_WHEEL_LINE_PX, 2: GRAPH3D_WHEEL_PAGE_PX }[event.deltaMode] ?? 1;
+    const factor = Math.pow(GRAPH3D_ZOOM_PER_NOTCH, (event.deltaY * unit) / 120);
+    const [x, y] = this.pixelOf(event);
+    // Towards the dot under the pointer, at its own depth; else towards the plane of the target
+    const node = renderer.pick(x, y);
+    renderer.camera.zoom(factor, node ? renderer.placeOf(node) : renderer.camera.unproject(x, y));
+    renderer.changed();
+  }
+
+  // Linux and macOS send this on the press, Windows after it; on an empty spot the right button moves the graph
+  onMenu(event) {
+    event.preventDefault();
+    const node = this.nodeAt(event);
+    if (!node || this.isMoving) return;
+    this.press = null;
+    this.renderer.onNodeRightClick?.(event, node.id, node.type);
+  }
+
+  setGrabbing(isGrabbing) {
+    this.canvas.style.cursor = isGrabbing ? "grabbing" : "";
+  }
+}
+
+// The colors of the graph, by the CSS class Obsidian's themes give each (1.15.1 app.css: .graph-view.color-fill)
+const GRAPH3D_COLOR_CLASSES = {
+  fill: "color-fill",
+  fillFocused: "color-fill-focused",
+  fillTag: "color-fill-tag",
+  fillUnresolved: "color-fill-unresolved",
+  fillAttachment: "color-fill-attachment",
+  arrow: "color-arrow",
+  circle: "color-circle",
+  line: "color-line",
+  text: "color-text",
+  fillHighlight: "color-fill-highlight",
+  lineHighlight: "color-line-highlight",
+};
+
+/* The renderer Obsidian's GraphEngine draws through. Fields and methods up
+   to destroy() have the names and meaning of its own renderer (1.15.1
+   app.js); GraphFileTypesTab uses the same ones. */
+class Graph3dRenderer {
+  constructor(containerEl) {
+    this.containerEl = containerEl;
+    this.isGraph3d = true;
+    this.nodes = [];
+    this.links = [];
+    this.nodeLookup = Object.create(null); // id -> node
+    this.colors = {};
+    this.background = 0; // 0xrrggbb
+    this.keyboardActions = {}; // set by the engine while a key is down
+    this.targetScale = 1; // the engine saves it as the 2D zoom; ours never changes
+    this.nodeScale = 1;
+    this.fNodeSizeMult = 1;
+    this.fLineSizeMult = 1;
+    this.fTextShowMult = 0;
+    this.fShowArrow = false;
+    this.dragNode = null;
+    this.highlightNode = null;
+    this.onNodeClick = null;
+    this.onNodeRightClick = null;
+    this.onNodeHover = null;
+    this.onNodeUnhover = null;
+    this.destroyed = false;
+
+    this.places = new Float32Array(0); // 4 per dot: where it is drawn, and its radius
+    this.goals = null; // 3 per dot: where the layout last put it
+    this.looks = new Uint8Array(0); // 4 per dot: color, and 255 while it is lit
+    this.generation = 0; // number of the last graph sent to the layout
+    this.haveLinksChanged = true;
+    this.haveLooksChanged = true;
+    this.havePlacesChanged = true;
+    this.litNodes = null; // lit from the file list
+    this.focusNode = null; // the dot the fade is about; stays while it fades out
+    this.litSet = null; // every lit dot, or null for all
+    this.fade = 0; // 0: all dots clear, 1: only the lit ones
+    this.isFollowing = true; // the camera keeps the whole graph in view until it is used
+    this.bounds = { center: [0, 0, 0], radius: 1000 };
+    this.boundsAge = Infinity; // frames since they were measured
+    this.frame = null; // { win, id } of the frame asked for
+    this.lastTime = 0;
+
+    this.camera = new Graph3dCamera();
+    this.buildCanvases();
+    this.startWorker();
+    this.pointer = new Graph3dPointer(this, this.canvas);
+    this.testCSS();
+    // Also fires when a hidden tab is shown again, and in a popout window
+    this.resizeObserver = new (windowOf(containerEl).ResizeObserver)(() => this.onResize());
+    this.resizeObserver.observe(containerEl);
+    this.onResize();
+  }
+
+  buildCanvases() {
+    const { containerEl } = this;
+    Object.assign(containerEl.style, { padding: "0", overflow: "hidden", position: "relative" });
+    this.canvas = containerEl.createEl("canvas", { cls: "graph-3d-canvas" });
+    this.labelCanvas = containerEl.createEl("canvas", { cls: "graph-3d-canvas graph-3d-labels" });
+    this.labels = new Graph3dLabels(this.labelCanvas);
+    this.painter = new Graph3dPainter(this.canvas);
+    this.px = this.painter; // Obsidian's view menu asks for px before it offers a screenshot
+    // The system can take the graphics card away (sleep, driver restart) and give it back empty
+    this.canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+    this.canvas.addEventListener("webglcontextrestored", () => {
+      if (this.destroyed) return;
+      this.painter.buildPrograms();
+      this.painter.reserveDots(this.nodes.length);
+      this.haveLinksChanged = true;
+      this.haveLooksChanged = true;
+      this.havePlacesChanged = true;
+      this.changed();
+    });
+  }
+
+  startWorker() {
+    const source = `"use strict";(${graph3dWorker.toString()})(self);`;
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    this.worker = new Worker(url, { name: "3D graph layout" });
+    URL.revokeObjectURL(url);
+    this.worker.onmessage = ({ data }) => this.takePositions(data);
+    this.worker.onerror = (event) => console.error("3D graph: the layout stopped", event.message);
+  }
+
+  // ---- What the engine calls ----
+
+  // The engine's graph: { nodes: { id: { type, links, color? } }, weights? }
+  setData({ nodes: wanted, weights }) {
+    const hasNewShape = this.hasNewShape(wanted);
+    if (hasNewShape) this.rebuild(wanted);
+    for (const node of this.nodes) {
+      const { type, color } = wanted[node.id];
+      node.type = type;
+      node.color = color || null;
+      node.weight = weights ? weights[node.id] ?? 0 : node.linkCount;
+    }
+    if (hasNewShape) this.sendGraph();
+    this.restyle();
+  }
+
+  // Whether dots or links differ from the ones shown; colors alone need no new layout
+  hasNewShape(wanted) {
+    const ids = Object.keys(wanted);
+    if (ids.length !== this.nodes.length) return true;
+    return ids.some((id) => {
+      const node = this.nodeLookup[id];
+      if (!node) return true;
+      const targets = Object.keys(wanted[id].links).filter((target) => target !== id && Object.hasOwn(wanted, target));
+      return targets.length !== Object.keys(node.forward).length || targets.some((target) => !node.forward[target]);
+    });
+  }
+
+  rebuild(wanted) {
+    const before = this.nodeLookup;
+    this.nodeLookup = Object.create(null);
+    this.nodes = Object.keys(wanted).map((id) => {
+      const node = before[id] ?? new Graph3dNode(this, id, wanted[id].type);
+      node.forward = Object.create(null);
+      node.reverse = Object.create(null);
+      this.nodeLookup[id] = node;
+      return node;
+    });
+    this.links = [];
+    for (const source of this.nodes) {
+      for (const id of Object.keys(wanted[source.id].links)) {
+        const target = this.nodeLookup[id];
+        if (!target || target === source) continue;
+        const link = { source, target };
+        source.forward[id] = link;
+        target.reverse[source.id] = link;
+        this.links.push(link);
+      }
+    }
+    for (const node of this.nodes) node.linkCount = node.getRelated().length;
+    // A dot that is gone cannot stay held, hovered or lit
+    const isThere = (node) => node && this.nodeLookup[node.id] === node;
+    if (this.dragNode && !isThere(this.dragNode)) this.releaseNode();
+    if (this.highlightNode && !isThere(this.highlightNode)) this.setHovered(null);
+    if (!isThere(this.focusNode)) this.focusNode = null;
+  }
+
+  /* Give every dot its place in the arrays and start the layout on the new
+     graph. A dot that was there keeps its place; a new one starts beside the
+     dots it is linked to. */
+  sendGraph() {
+    const { nodes, places: oldPlaces, goals: oldGoals } = this;
+    const count = nodes.length;
+    const rows = Math.max(1, Math.ceil(count / GRAPH3D_TEXTURE_WIDTH));
+    const places = new Float32Array(rows * GRAPH3D_TEXTURE_WIDTH * 4);
+    const previous = new Int32Array(count);
+    const starts = new Float32Array(count * 3);
+    const oldIndexes = new Map(nodes.map((node) => [node, node.index]));
+    const crowd = 90 * Math.cbrt(count) + 100; // radius of the ball new dots start in
+    nodes.forEach((node, index) => {
+      const old = oldIndexes.get(node);
+      previous[index] = old;
+      let start = null;
+      if (old >= 0) start = oldPlaces.subarray(old * 4, old * 4 + 3);
+      else start = this.startOf(node, oldIndexes, oldPlaces) ?? randomInBall(crowd);
+      places.set(start, index * 4);
+      starts.set(start, index * 3);
+    });
+    nodes.forEach((node, index) => {
+      node.index = index;
+    });
+    this.places = places;
+    // The layout's last word on the dots that stay, until its next one
+    this.goals = new Float32Array(starts);
+    if (oldGoals) {
+      previous.forEach((old, index) => {
+        if (old >= 0) this.goals.set(oldGoals.subarray(old * 3, old * 3 + 3), index * 3);
+      });
+    }
+    this.looks = new Uint8Array(rows * GRAPH3D_TEXTURE_WIDTH * 4);
+    this.generation += 1;
+    this.painter.reserveDots(count);
+    this.haveLinksChanged = true;
+    this.havePlacesChanged = true;
+    this.boundsAge = Infinity;
+    const links = this.pairsOf(this.links);
+    this.worker.postMessage({ type: "graph", generation: this.generation, previous, starts, links });
+  }
+
+  // Beside the dots it is linked to and that have a place already; null when there is none
+  startOf(node, oldIndexes, oldPlaces) {
+    const middle = [0, 0, 0];
+    let found = 0;
+    for (const id of node.getRelated()) {
+      const old = oldIndexes.get(this.nodeLookup[id]);
+      if (old < 0) continue;
+      found += 1;
+      for (let axis = 0; axis < 3; axis++) middle[axis] += oldPlaces[old * 4 + axis];
+    }
+    if (found === 0) return null;
+    const aside = randomInBall(120);
+    return middle.map((sum, axis) => sum / found + aside[axis]);
+  }
+
+  // Links as pairs of dot numbers, one after another
+  pairsOf(links) {
+    const pairs = new Uint32Array(links.length * 2);
+    links.forEach(({ source, target }, at) => {
+      pairs[at * 2] = source.index;
+      pairs[at * 2 + 1] = target.index;
+    });
+    return pairs;
+  }
+
+  setRenderOptions({ nodeSizeMultiplier, lineSizeMultiplier, showArrow, textFadeMultiplier }) {
+    if (typeof nodeSizeMultiplier === "number") this.fNodeSizeMult = nodeSizeMultiplier;
+    if (typeof lineSizeMultiplier === "number") this.fLineSizeMult = lineSizeMultiplier;
+    if (typeof textFadeMultiplier === "number") this.fTextShowMult = textFadeMultiplier;
+    if (typeof showArrow === "boolean") this.fShowArrow = showArrow;
+    this.restyle();
+  }
+
+  setForces(forces) {
+    this.worker.postMessage({ type: "forces", forces });
+  }
+
+  getHighlightNode() {
+    return this.dragNode || this.highlightNode;
+  }
+
+  // The engine sets the saved 2D zoom through this; the 3D camera has its own
+  zoomTo() {}
+
+  // The local graph calls this when it changes file
+  resetPan() {
+    this.fit();
+  }
+
+  changed() {
+    if (this.frame || this.destroyed || this.camera.width <= 1) return;
+    const win = windowOf(this.containerEl);
+    this.frame = { win, id: win.requestAnimationFrame((time) => this.onFrame(time)) };
+  }
+
+  onResize() {
+    const { containerEl, camera } = this;
+    const { clientWidth, clientHeight } = containerEl;
+    this.pixelRatio = Math.min(windowOf(containerEl).devicePixelRatio || 1, GRAPH3D_MAX_PIXEL_RATIO);
+    const width = Math.round(clientWidth * this.pixelRatio);
+    const height = Math.round(clientHeight * this.pixelRatio);
+    camera.resize(Math.max(1, width), Math.max(1, height));
+    if (width === 0 || height === 0) return; // the tab is behind another one
+    for (const canvas of [this.canvas, this.labelCanvas]) {
+      // Setting a canvas's size clears it, also to the same size
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+    }
+    this.draw(performance.now()); // in this frame, or the cleared canvas would flash
+    this.changed();
+  }
+
+  // Read the theme's colors again (the engine calls it on "css-change")
+  testCSS() {
+    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    // The canvas turns any CSS color into bytes: rgb(), color(srgb ...), names
+    const read = (color, opacity) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = color;
+      probe.fillRect(0, 0, 1, 1);
+      const [red, green, blue, alpha] = probe.getImageData(0, 0, 1, 1).data;
+      return { a: (alpha / 255) * opacity, rgb: (red << 16) | (green << 8) | blue };
+    };
+    for (const [name, cls] of Object.entries(GRAPH3D_COLOR_CLASSES)) {
+      const probeEl = document.body.createDiv({ cls: `graph-view ${cls}` });
+      const style = getComputedStyle(probeEl);
+      const opacity = Number.parseFloat(style.opacity);
+      this.colors[name] = read(style.color, Number.isNaN(opacity) ? 1 : opacity);
+      probeEl.remove();
+    }
+    this.background = this.readBackground(read);
+    this.font = getComputedStyle(document.body).fontFamily;
+    for (const node of this.nodes) node.labelWidth = undefined;
+    this.restyle();
+  }
+
+  // The first solid background from the graph outwards: the dots fade towards it
+  readBackground(read) {
+    for (let el = this.containerEl; el; el = el.parentElement) {
+      const { a, rgb } = read(getComputedStyle(el).backgroundColor, 1);
+      if (a > 0.99) return rgb;
+    }
+    return document.body.classList.contains("theme-dark") ? 0x1e1e1e : 0xffffff;
+  }
+
+  // For "Copy screenshot": the graph and its names on one canvas
+  getTransparentScreenshot() {
+    this.draw(performance.now());
+    const picture = document.createElement("canvas");
+    picture.width = this.canvas.width;
+    picture.height = this.canvas.height;
+    const context = picture.getContext("2d");
+    context.drawImage(this.canvas, 0, 0);
+    context.drawImage(this.labelCanvas, 0, 0);
+    return picture;
+  }
+
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.frame?.win.cancelAnimationFrame(this.frame.id);
+    this.frame = null;
+    this.resizeObserver.disconnect();
+    this.worker.terminate();
+    this.painter.destroy();
+    this.px = null;
+  }
+
+  // ---- What our own classes call ----
+
+  // Colors or sizes changed: send them again in the next frame
+  restyle() {
+    this.haveLooksChanged = true;
+    this.changed();
+  }
+
+  // Light these dots from the file list (GraphFileTypesTab.light); null ends it
+  setLitNodes(litNodes) {
+    this.litNodes = litNodes;
+    this.restyle();
+  }
+
+  placeOf(node) {
+    return [...this.places.subarray(node.index * 4, node.index * 4 + 3)];
+  }
+
+  // Show the whole graph, and keep it in view while the layout still moves
+  fit() {
+    this.isFollowing = true;
+    this.boundsAge = Infinity;
+    this.changed();
+  }
+
+  // The camera was used by hand: it is not moved on its own any more
+  stopFollowing() {
+    this.isFollowing = false;
+  }
+
+  // Bring a dot and its neighbours to the middle
+  flyTo(node) {
+    this.stopFollowing();
+    const place = this.placeOf(node);
+    let reach = 250;
+    for (const id of node.getRelated()) {
+      const other = this.placeOf(this.nodeLookup[id]);
+      reach = Math.max(reach, Math.hypot(other[0] - place[0], other[1] - place[1], other[2] - place[2]));
+    }
+    // A hub's neighbours can be all over the graph: stay near enough to read names
+    this.camera.lookAt(place, Math.min(reach, 900) * 2.2);
+    this.changed();
+  }
+
+  // The nearest dot under a pixel, or null
+  pick(x, y) {
+    const { places, camera, nodeScale } = this;
+    const slack = GRAPH3D_PICK_SLACK_PX * this.pixelRatio;
+    let best = null;
+    let bestDepth = Infinity;
+    for (const node of this.nodes) {
+      const at = node.index * 4;
+      const [dotX, dotY, depth] = camera.project(places[at], places[at + 1], places[at + 2]);
+      if (depth <= 1 || depth >= bestDepth) continue;
+      const radius = (places[at + 3] * nodeScale * camera.focal) / depth;
+      if (Math.hypot(dotX - x, dotY - y) > Math.max(radius + 2, slack)) continue;
+      best = node;
+      bestDepth = depth;
+    }
+    return best;
+  }
+
+  // Pull a dot to a pixel, at the depth it has
+  holdNode(node, x, y) {
+    const [, , depth] = this.camera.project(...this.placeOf(node));
+    const place = this.camera.unproject(x, y, depth);
+    this.dragNode = node;
+    this.places.set(place, node.index * 4);
+    this.goals.set(place, node.index * 3);
+    this.havePlacesChanged = true;
+    this.worker.postMessage({ type: "hold", held: { index: node.index, x: place[0], y: place[1], z: place[2] } });
+  }
+
+  releaseNode() {
+    this.dragNode = null;
+    this.worker.postMessage({ type: "hold", held: null });
+    this.changed();
+  }
+
+  // ---- Frames ----
+
+  // The layout's next step
+  takePositions({ generation, positions }) {
+    if (generation === this.generation) {
+      const old = this.goals;
+      this.goals = positions;
+      if (this.dragNode) this.goals.set(this.placeOf(this.dragNode), this.dragNode.index * 3);
+      this.havePlacesChanged = true;
+      if (old?.length === positions.length) this.worker.postMessage({ type: "buffer", positions: old }, [old.buffer]);
+      this.changed();
+    }
+  }
+
+  onFrame(time) {
+    this.frame = null;
+    if (this.destroyed) return;
+    if (this.draw(time)) this.changed();
+    else this.lastTime = 0;
+  }
+
+  // Draw one frame; true while something still moves
+  draw(time) {
+    if (this.destroyed || this.camera.width <= 1 || this.nodes === undefined || !this.pointer) return false;
+    // After a rest, or a long stop, go on as if one frame had passed
+    const ms = this.lastTime === 0 ? 16 : Math.max(1, Math.min(50, time - this.lastTime));
+    this.lastTime = time;
+    const areKeysDown = this.applyKeys(ms);
+    const areDotsMoving = this.glideDots(ms);
+    if (this.isFollowing) this.follow();
+    const isCameraMoving = this.camera.advance(ms);
+    this.nodeScale = Math.sqrt(1 / Math.max(1 / 128, Math.min(8, this.camera.scale))); // Obsidian's: dots shrink slower than the graph
+    this.updateHover();
+    const isFading = this.updateFocus(ms);
+    this.sendChanges();
+    this.painter.draw({
+      camera: this.camera,
+      sizeScale: this.nodeScale,
+      fade: this.fade,
+      focus: this.focusNode?.index ?? -1,
+      haze: [this.camera.now.distance - this.bounds.radius, this.camera.now.distance + this.bounds.radius * 1.3],
+      background: this.background,
+      colors: this.colors,
+      lineWidth: this.fLineSizeMult * this.pixelRatio,
+      hasArrows: this.fShowArrow,
+    });
+    const areNamesFading = this.drawLabels(ms);
+    return areKeysDown || areDotsMoving || isCameraMoving || isFading || areNamesFading;
+  }
+
+  drawLabels(ms) {
+    const { litSet } = this;
+    const { text } = this.colors;
+    const css = (rgb) => `#${rgb.toString(16).padStart(6, "0")}`;
+    return this.labels.draw(this.nodes, this.places, this, {
+      ms,
+      pixelRatio: this.pixelRatio,
+      font: this.font,
+      textColor: css(text.rgb),
+      background: css(this.background),
+      fade: this.fade,
+      isLit: (node) => litSet !== null && litSet.has(node),
+    });
+  }
+
+  // Arrow keys turn, + and - zoom, Shift makes both faster
+  applyKeys(ms) {
+    const { left, right, up, down, zoomin, zoomout, shift } = this.keyboardActions;
+    const speed = (shift ? 3 : 1) * ms;
+    const sideways = (right ? 1 : 0) - (left ? 1 : 0);
+    const upwards = (up ? 1 : 0) - (down ? 1 : 0);
+    const inwards = (zoomin ? 1 : 0) - (zoomout ? 1 : 0);
+    if (sideways === 0 && upwards === 0 && inwards === 0) return false;
+    this.stopFollowing();
+    this.camera.turn(sideways * speed * 0.0014, upwards * speed * 0.0014);
+    if (inwards !== 0) this.camera.zoom(Math.exp(-inwards * speed * 0.0016));
+    return true;
+  }
+
+  // Move every dot part of the way to where the layout put it; false once all have arrived
+  glideDots(ms) {
+    const { places, goals } = this;
+    if (!this.havePlacesChanged || !goals) return false;
+    const share = glideShare(ms, 55);
+    let farthest = 0;
+    for (let from = 0, to = 0; from < goals.length; from += 3, to += 4) {
+      for (let axis = 0; axis < 3; axis++) {
+        const left = goals[from + axis] - places[to + axis];
+        places[to + axis] += left * share;
+        farthest = Math.max(farthest, Math.abs(left));
+      }
+    }
+    this.boundsAge += 1;
+    this.painterNeedsPlaces = true;
+    this.havePlacesChanged = farthest > GRAPH3D_REST;
+    return this.havePlacesChanged;
+  }
+
+  // Keep the whole graph in view; its size is measured only every few frames
+  follow() {
+    const isFirst = this.boundsAge === Infinity;
+    if (this.boundsAge < 12 || this.nodes.length === 0) return;
+    this.bounds = graph3dBounds(this.places, this.nodes.length);
+    this.boundsAge = 0;
+    this.camera.fit(this.bounds);
+    if (isFirst && !this.hasBeenSeen) this.camera.jumpToGoal();
+    this.hasBeenSeen = true;
+  }
+
+  // The dot under the pointer; also when the graph moves under a still pointer
+  updateHover() {
+    const { pointer } = this;
+    if (this.dragNode) return;
+    const event = pointer.isMoving ? null : pointer.lastEvent;
+    this.setHovered(event && pointer.nodeAt(event), event);
+  }
+
+  setHovered(node, event) {
+    if (node === this.highlightNode) return;
+    if (this.highlightNode) this.onNodeUnhover?.();
+    this.highlightNode = node;
+    this.canvas.style.cursor = node ? "pointer" : "";
+    if (node && event) this.onNodeHover?.(event, node.id, node.type);
+  }
+
+  /* What is lit: a hovered dot with its neighbours, else the dots lit from
+     the file list, else all. The fade runs on after the pointer leaves, so
+     the dot it was about is kept until then. */
+  updateFocus(ms) {
+    const focus = this.getHighlightNode();
+    const isActive = focus !== null || this.litNodes !== null;
+    if (isActive) {
+      const about = focus ?? this.litNodes;
+      if (about !== this.litAbout) {
+        this.litAbout = about;
+        this.focusNode = focus;
+        this.litSet = focus ? new Set([focus, ...focus.getRelated().map((id) => this.nodeLookup[id])]) : this.litNodes;
+        this.haveLooksChanged = true;
+      }
+    } else if (this.fade === 0 && this.litSet) {
+      this.litAbout = null;
+      this.litSet = null;
+      this.focusNode = null;
+      this.haveLooksChanged = true;
+    }
+    const aim = isActive ? 1 : 0;
+    this.fade += (aim - this.fade) * glideShare(ms, 80);
+    if (Math.abs(aim - this.fade) < 0.01) this.fade = aim;
+    return this.fade !== aim || (!isActive && this.litSet !== null);
+  }
+
+  sendChanges() {
+    if (this.haveLooksChanged) {
+      this.haveLooksChanged = false;
+      const { looks, places, litSet } = this;
+      for (const node of this.nodes) {
+        const at = node.index * 4;
+        const { a, rgb } = node.getFillColor();
+        // A see-through color is mixed with the background, since dots are drawn solid
+        const mixed = (shift) => ((rgb >> shift) & 255) * a + ((this.background >> shift) & 255) * (1 - a);
+        looks[at] = mixed(16);
+        looks[at + 1] = mixed(8);
+        looks[at + 2] = mixed(0);
+        looks[at + 3] = litSet?.has(node) ? 255 : 0;
+        places[at + 3] = node.getSize();
+      }
+      this.painterNeedsPlaces = true; // the sizes sit with the places
+      if (this.nodes.length > 0) this.painter.sendLooks(looks);
+    }
+    if (this.painterNeedsPlaces && this.nodes.length > 0) this.painter.sendPlaces(this.places);
+    this.painterNeedsPlaces = false;
+    if (!this.haveLinksChanged) return;
+    this.haveLinksChanged = false;
+    this.painter.setLinks(this.pairsOf(this.links.filter(isGraphLinkDrawn)), this.pairsOf(this.links));
+  }
+}
+
+/* Obsidian's graph view class and the field its engine sits in, or null when
+   an update changed them. The classes are not exported, so one view is built
+   to read its class and thrown away. type: "graph" or "localgraph". */
+function coreGraphParts(app, type, leaf) {
+  const create = app.viewRegistry?.viewByType?.[type];
+  if (typeof create !== "function") return null; // the core Graph view plugin is off
+  const sample = create(leaf);
+  const engineField = type === "graph" ? "dataEngine" : "engine";
+  const engine = sample[engineField];
+  const isUsable =
+    typeof sample.renderer?.destroy === "function" &&
+    typeof engine?.render === "function" &&
+    typeof engine.getOptions === "function" &&
+    typeof engine.controlsEl?.querySelector === "function" &&
+    sample.contentEl instanceof HTMLElement;
+  sample.renderer?.destroy?.(); // stops the sample's worker
+  return isUsable ? { CoreView: sample.constructor, engineField } : null;
+}
+
+/* The 3D version of one of Obsidian's graph views. It is that view, with
+   its engine built again on the 3D renderer. */
+function graph3dViewClass({ CoreView, engineField }, type) {
+  return class Graph3dView extends CoreView {
+    constructor(leaf) {
+      super(leaf);
+      this.icon = GRAPH3D_ICON;
+      const Engine = this[engineField].constructor;
+      this.renderer.destroy();
+      this.contentEl.empty();
+      this.renderer = new Graph3dRenderer(this.contentEl);
+      const engine = new Engine(this.app, this, this.renderer);
+      this[engineField] = engine;
+      // The settings are shared with the 2D graph, its zoom is not: hand back the saved one
+      const ownOptions = engine.getOptions;
+      engine.getOptions = () => {
+        const options = ownOptions.call(engine);
+        const saved = this.app.internalPlugins.getPluginById("graph")?.instance?.options?.scale;
+        if (typeof saved === "number") options.scale = saved;
+        else delete options.scale;
+        return options;
+      };
+      this.addButtons(engine.controlsEl);
+    }
+
+    addButtons(controlsEl) {
+      const beforeEl = controlsEl.querySelector(".graph-control-section");
+      const add = (icon, tip, onClick) => {
+        const buttonEl = createDiv({ cls: "clickable-icon graph-controls-button graph-3d-button" });
+        setIcon(buttonEl, icon);
+        setTooltip(buttonEl, tip, { placement: "left" });
+        buttonEl.addEventListener("click", onClick);
+        controlsEl.insertBefore(buttonEl, beforeEl);
+      };
+      add("maximize", "Show the whole graph (double-click an empty spot)", () => this.renderer.fit());
+      add("locate", "Fly to the open note (Shift + click flies to any dot)", () => {
+        const file = this.app.workspace.getActiveFile();
+        const node = file && this.renderer.nodeLookup[file.path];
+        if (node) this.renderer.flyTo(node);
+        else new Notice(file ? "The open note is not in this graph." : "No note is open.");
+      });
+    }
+
+    getViewType() {
+      return GRAPH3D_TYPES[type];
+    }
+
+    getDisplayText() {
+      return `3D ${super.getDisplayText().toLowerCase()}`;
+    }
+  };
+}
+
+// Shown instead of a 3D graph that cannot be built
+class Graph3dMessageView extends ItemView {
+  constructor(leaf, viewType, message) {
+    super(leaf);
+    this.viewType = viewType;
+    this.message = message;
+    this.icon = GRAPH3D_ICON;
+  }
+
+  getViewType() {
+    return this.viewType;
+  }
+
+  getDisplayText() {
+    return "3D graph";
+  }
+
+  async onOpen() {
+    this.contentEl.createDiv({ cls: "pane-empty", text: this.message });
+  }
+}
+
+// The 3D graph as a tweak: its view types, commands, ribbon button, and the button in every 2D graph
+class Graph3dViews {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.isOn = false;
+    this.viewClasses = new Map(); // Obsidian's type -> our class, built at the first use
+    this.layoutRef = null;
+    this.ribbonEl = null;
+    for (const type of Object.keys(GRAPH3D_TYPES)) {
+      plugin.registerView(GRAPH3D_TYPES[type], (leaf) => this.createView(leaf, type));
+    }
+    plugin.addCommand({
+      id: "open-3d",
+      name: "Open 3D graph",
+      icon: GRAPH3D_ICON,
+      checkCallback: (checking) => this.isOn && (checking || void this.open(false) || true),
+    });
+    plugin.addCommand({
+      id: "open-3d-local",
+      name: "Open local 3D graph",
+      icon: GRAPH3D_ICON,
+      checkCallback: (checking) => {
+        const file = plugin.app.workspace.getActiveFile();
+        if (!this.isOn || !file) return false;
+        if (!checking) this.openLocal(file);
+        return true;
+      },
+    });
+  }
+
+  createView(leaf, type) {
+    try {
+      if (!this.viewClasses.has(type)) {
+        const parts = coreGraphParts(this.plugin.app, type, leaf);
+        if (!parts) return new Graph3dMessageView(leaf, GRAPH3D_TYPES[type], "The 3D graph needs the core Graph view plugin, in a version this plugin knows.");
+        this.viewClasses.set(type, graph3dViewClass(parts, type));
+      }
+      return new (this.viewClasses.get(type))(leaf);
+    } catch (error) {
+      console.error("3D graph: could not open", error);
+      return new Graph3dMessageView(leaf, GRAPH3D_TYPES[type], `The 3D graph could not start: ${error.message}`);
+    }
+  }
+
+  setEnabled(isOn) {
+    if (isOn === this.isOn) return;
+    this.isOn = isOn;
+    const { app } = this.plugin;
+    if (isOn) {
+      this.ribbonEl = this.plugin.addRibbonIcon(GRAPH3D_ICON, "Open 3D graph", (event) => this.open(Keymap.isModEvent(event)));
+      this.layoutRef = app.workspace.on("layout-change", () => this.addButtons());
+      this.addButtons();
+      return;
+    }
+    this.ribbonEl.remove();
+    app.workspace.offref(this.layoutRef);
+    for (const buttonEl of this.buttons()) buttonEl.remove();
+    for (const viewType of Object.values(GRAPH3D_TYPES)) app.workspace.detachLeavesOfType(viewType);
+  }
+
+  // where: false for the current tab, or what Keymap.isModEvent says
+  async open(where) {
+    await this.plugin.app.workspace.getLeaf(where).setViewState({ type: GRAPH3D_TYPES.graph, active: true, state: {} });
+  }
+
+  // Beside the note and following it, as Obsidian's "Open local graph" does
+  async openLocal(file) {
+    const { workspace } = this.plugin.app;
+    const group = workspace.getMostRecentLeaf();
+    await workspace.getLeaf("split", "vertical").setViewState({ type: GRAPH3D_TYPES.localgraph, active: true, group, state: { file: file.path } });
+  }
+
+  buttons() {
+    return [...document.querySelectorAll(".graph-3d-open")];
+  }
+
+  // A "3D" button in the panel of each open 2D graph
+  addButtons() {
+    const { workspace } = this.plugin.app;
+    for (const type of Object.keys(GRAPH3D_TYPES)) {
+      for (const { view } of workspace.getLeavesOfType(type)) {
+        const controlsEl = graphEngineOf(view)?.controlsEl;
+        if (!controlsEl || controlsEl.querySelector(".graph-3d-open")) continue;
+        const buttonEl = createDiv({ cls: "clickable-icon graph-controls-button graph-3d-button graph-3d-open" });
+        setIcon(buttonEl, GRAPH3D_ICON);
+        setTooltip(buttonEl, "Open in 3D", { placement: "left" });
+        buttonEl.addEventListener("click", (event) => {
+          if (type === "localgraph" && view.file) this.openLocal(view.file);
+          else this.open(Keymap.isModEvent(event) || "tab");
+        });
+        controlsEl.insertBefore(buttonEl, controlsEl.querySelector(".graph-control-section"));
+      }
+    }
   }
 }
