@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-graph-tweaks",
+  "name": "Graph Tweaks",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Tweaks for the graph view: file types with colors and counts, highlight from the file list, faster lines. Version 1.0.0.",
+  "author": "Tudor Bularca",
+  "isDesktopOnly": false
+}
