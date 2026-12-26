@@ -1021,6 +1021,10 @@ module.exports = class Graph3dPlugin extends Plugin {
    method is covered to return GRAPH_FADE_NODE, which nothing is linked to,
    and the lit nodes and the links among them get a render() during which it
    returns what it normally would (GraphFileTypesTab.light).
+   This fade is slower than the one of a hovered dot (2026-12-26: not
+   all of a sudden), in and out, with GRAPH_LIST_FADE_MS in both graphs. In
+   the 2D graph each node and link takes only a part of the step Obsidian
+   makes per frame (GraphFileTypesTab.renderSlowly).
 
    The other way round (2026-12-26): while the pointer is on a file's dot,
    the folders it is in get a soft background in the file explorer, the
@@ -1041,6 +1045,8 @@ const GRAPH_HIDDEN_ICON = "eye-off";
 const GRAPH_SIZE_DEFAULT = 100; // %, Obsidian's own size
 const GRAPH_SAVE_DELAY_MS = 400; // wait for a color or slider drag to settle before writing data.json
 const GRAPH_HOVER_DELAY_MS = 60; // the pointer rests this long on a row first, so crossing the list does not flicker
+const GRAPH_LIST_FADE_MS = 120; // the highlight from the file list covers 63% of its way in this time, 95% in three times this
+const GRAPH_LIST_FADE_END_MS = 5 * GRAPH_LIST_FADE_MS; // under 1% is left then: the slow fade is over
 const GRAPH_EXPLORER_ROWS = '.workspace-leaf-content[data-type="file-explorer"] :is(.nav-folder-title, .nav-file-title)'; // each has its path in data-path
 const GRAPH_FOLDER_MARK_PCT = 8; // accent color in the background of a hovered dot's folders
 const GRAPH_NEAREST_MARK_PCT = 15; // and of the nearest folder and the file's own row
@@ -1399,6 +1405,7 @@ class GraphLineBatch {
     this.covered = []; // every link taken over
     this.links = []; // the ones that are drawn
     this.litNodes = null; // nodes lit from the file list, or null
+    this.fadePace = 1; // part of the normal fade step made per frame (GraphFileTypesTab.startFrame)
     this.mesh = null;
     this.hasFailed = false;
   }
@@ -1521,6 +1528,7 @@ class GraphLineBatch {
     const hovered = Object.getPrototypeOf(renderer).getHighlightNode.call(renderer);
     const radii = new Map(); // node -> its radius, worked out once per frame, not once per link
     for (const node of renderer.nodes) radii.set(node, node.getSize() * renderer.nodeScale);
+    const fadeStep = (1 - GRAPH_FADE_KEEP) * this.fadePace;
     for (let index = 0; index < links.length; index++) {
       const { source, target } = links[index];
       const isHovered = hovered !== null && hovered !== undefined && (source === hovered || target === hovered);
@@ -1529,7 +1537,7 @@ class GraphLineBatch {
       else if (litNodes) isFull = litNodes.has(source) && litNodes.has(target);
       const aim = isFull ? 1 : GRAPH_FADED;
       const before = opacities[index];
-      opacities[index] = before < 0 ? aim : before * GRAPH_FADE_KEEP + aim * (1 - GRAPH_FADE_KEEP);
+      opacities[index] = before < 0 ? aim : before + (aim - before) * fadeStep;
       // A node appears a few frames after it is added; its lines wait for it
       const opacity = source.rendered && target.rendered ? opacities[index] : 0;
       writeGraphLine(
@@ -1559,8 +1567,10 @@ class GraphFileTypesTab {
     this.data = null; // what the engine last sent, before the choices
     this.rows = new Map(); // kind id -> its row's elements
     this.litPath = null; // the file explorer row whose files are lit, or null
-    this.litItems = []; // the nodes and links whose render() is covered
-    this.isDrawingLit = false; // true while one of them renders
+    this.coveredItems = []; // the nodes and links whose render() is covered, while lit or fading
+    this.isDrawingLit = false; // true while a lit one of them renders
+    this.fadeEnds = 0; // performance.now() when the slow fade is over
+    this.lastFrame = 0; // performance.now() of its last frame, or 0
     // If the batch fails while a folder is lit, its lines need the covers of light()
     this.batch = new GraphLineBatch(this.renderer, () => this.light(this.litPath));
     this.addButton();
@@ -1612,6 +1622,7 @@ class GraphFileTypesTab {
      engine, without the choices; a closed one is left alone. */
   detach(isOpen) {
     this.light(null);
+    this.uncoverRenders(); // without waiting for the fade
     this.owner.markFolders(null);
     Object.assign(this.renderer, this.engineHover);
     this.batch.release();
@@ -1642,9 +1653,8 @@ class GraphFileTypesTab {
   }
 
   updateBatch() {
-    // Covers of lit links go first: the batch puts its own on the same links
-    for (const item of this.litItems) delete item.render;
-    this.litItems = [];
+    // Covers of links go first: the batch puts its own on the same links
+    this.uncoverRenders();
     if (this.wantsBatch) this.batch.takeOver();
     else this.batch.release();
     this.renderer.changed?.();
@@ -1660,45 +1670,102 @@ class GraphFileTypesTab {
   light(path) {
     const { renderer } = this;
     if (this.litPath === null && path === null) return;
-    for (const item of this.litItems) delete item.render;
-    delete renderer.getHighlightNode;
-    this.litItems = [];
-    this.batch.litNodes = null;
+    this.uncoverRenders();
     this.litPath = path;
-    let litNodes = null;
-    if (path !== null) {
-      const lit = new Set(renderer.nodes.filter((node) => isGraphPathUnder(node.id, path)));
-      // A single file: its neighbours too, as when its dot is hovered
-      const file = renderer.nodeLookup?.[path];
-      if (file) for (const id of file.getRelated()) lit.add(renderer.nodeLookup[id]);
-      if (lit.size > 0) litNodes = lit;
-      if (lit.size > 0 && !renderer.isGraph3d) {
-        this.batch.litNodes = lit; // the batch fades its lines itself
-        const links = this.batch.isOn ? [] : renderer.links.filter((link) => lit.has(link.source) && lit.has(link.target));
-        this.litItems = [...lit, ...links].filter(Boolean);
-        this.coverRenders();
-      }
+    const litNodes = path === null ? null : this.nodesUnder(path);
+    if (renderer.isGraph3d) {
+      renderer.setLitNodes(litNodes);
+      return;
     }
-    if (renderer.isGraph3d) renderer.setLitNodes(litNodes);
-    else renderer.changed?.();
+    this.batch.litNodes = litNodes; // the batch fades its lines itself
+    this.fadeEnds = performance.now() + GRAPH_LIST_FADE_END_MS;
+    this.lastFrame = 0;
+    this.coverRenders(litNodes);
+    renderer.changed?.();
   }
 
-  coverRenders() {
+  // The nodes a file explorer path lights, or null when none is in the graph
+  nodesUnder(path) {
+    const { nodes, nodeLookup } = this.renderer;
+    const lit = new Set(nodes.filter((node) => isGraphPathUnder(node.id, path)));
+    // A single file: its neighbours too, as when its dot is hovered
+    const file = nodeLookup?.[path];
+    const neighbours = file ? file.getRelated().map((id) => nodeLookup[id]) : [];
+    for (const node of neighbours.filter(Boolean)) lit.add(node);
+    return lit.size > 0 ? lit : null;
+  }
+
+  /* Cover the render() of every node, and of every link the batch does not
+     draw. litNodes: null while the highlight only fades out. */
+  coverRenders(litNodes) {
     const { renderer } = this;
-    const ownHighlight = Object.getPrototypeOf(renderer).getHighlightNode;
-    // A dot hovered in the graph itself still goes first
-    renderer.getHighlightNode = () => ownHighlight.call(renderer) ?? (this.isDrawingLit ? null : GRAPH_FADE_NODE);
-    for (const item of this.litItems) {
+    if (litNodes) {
+      const ownHighlight = Object.getPrototypeOf(renderer).getHighlightNode;
+      // A dot hovered in the graph itself still goes first
+      renderer.getHighlightNode = () => ownHighlight.call(renderer) ?? (this.isDrawingLit ? null : GRAPH_FADE_NODE);
+    }
+    this.coveredItems = [...renderer.nodes, ...(this.batch.isOn ? [] : renderer.links)];
+    this.coveredItems.forEach((item, index) => {
       const ownRender = Object.getPrototypeOf(item).render;
+      const ends = item.source ? [item.source, item.target] : [item];
+      const isLit = litNodes !== null && ends.every((node) => litNodes.has(node));
       item.render = () => {
-        this.isDrawingLit = true;
+        if (index === 0) this.startFrame(litNodes !== null);
+        this.isDrawingLit = isLit;
         try {
-          ownRender.call(item);
+          this.renderSlowly(item, ownRender);
         } finally {
           this.isDrawingLit = false;
         }
       };
+    });
+  }
+
+  uncoverRenders() {
+    for (const item of this.coveredItems) delete item.render;
+    this.coveredItems = [];
+    this.batch.fadePace = 1;
+    delete this.renderer.getHighlightNode;
+  }
+
+  /* Once per frame, from the first covered node, before the others and the
+     batch: how much of Obsidian's own fade step this frame makes. */
+  startFrame(isLit) {
+    const { renderer, batch } = this;
+    const now = performance.now();
+    batch.fadePace = 1;
+    if (now >= this.fadeEnds) {
+      if (!isLit) this.uncoverRenders();
+      return;
     }
+    // The first frame, or one after a stop, counts as a normal one
+    const ms = this.lastFrame === 0 ? 16 : Math.max(1, Math.min(50, now - this.lastFrame));
+    this.lastFrame = now;
+    renderer.changed?.(); // Obsidian stops drawing after 60 frames without a change
+    // A dot hovered in the graph itself keeps Obsidian's pace
+    if (Object.getPrototypeOf(renderer).getHighlightNode.call(renderer)) return;
+    batch.fadePace = Math.min(1, glideShare(ms, GRAPH_LIST_FADE_MS) / (1 - GRAPH_FADE_KEEP));
+  }
+
+  /* Render a node or link, then take back a part of the fade step it made.
+     A node keeps its opacity in fadeAlpha and multiplies it into its circle
+     and name; a link keeps it in its line and arrow (1.16.2 app.js). */
+  renderSlowly(item, ownRender) {
+    const pace = this.batch.fadePace;
+    const { fadeAlpha, line, arrow } = item;
+    const lineAlpha = line?.alpha;
+    const arrowAlpha = arrow?.alpha;
+    ownRender.call(item);
+    if (pace === 1 || !item.rendered) return;
+    const slowed = (before, after) => before + (after - before) * pace;
+    if (line) line.alpha = slowed(lineAlpha, line.alpha);
+    if (arrow) arrow.alpha = slowed(arrowAlpha, arrow.alpha);
+    if (!(item.fadeAlpha > 0)) return; // a link, or nothing to scale
+    const opacity = slowed(fadeAlpha, item.fadeAlpha);
+    const ratio = opacity / item.fadeAlpha;
+    item.fadeAlpha = opacity;
+    if (item.circle) item.circle.alpha *= ratio;
+    if (item.text) item.text.alpha *= ratio;
   }
 
   resizeNodes(factor) {
@@ -2509,6 +2576,7 @@ class Graph3dNode {
     this.reverse = Object.create(null); // id -> link that ends here
     this.linkCount = 0; // how many dots it is linked to
     this.labelOpacity = 0;
+    this.litLevel = 0; // 1: lit, 0: not; between while it changes
     this.labelWidth = null; // of its name, in font sizes; measured when first shown
   }
 
@@ -2646,7 +2714,7 @@ class Graph3dCamera {
 
 // ---- 3D graph: shaders ----
 /* Shared by the three programs. A dot's data sits in two textures, one texel
-   per dot: places (x, y, z, radius) and looks (red, green, blue, lit). eye()
+   per dot: places (x, y, z, radius) and looks (red, green, blue, how lit). eye()
    gives the point as the eye sees it: x right, y up, z towards the viewer. */
 const GRAPH3D_SHADER_HEAD = `#version 300 es
 precision highp float;
@@ -2692,9 +2760,9 @@ void main() {
   bool isFocus = gl_InstanceID == focus && fade > 0.0;
   radius = max(place.w * sizeScale * focal / -seen.z, 1.3);
   hasRing = isFocus ? 1.0 : 0.0;
-  float shown = mix(1.0, look.a > 0.5 ? 1.0 : ${GRAPH3D_FADED.toFixed(2)}, fade);
+  float shown = mix(1.0, mix(${GRAPH3D_FADED.toFixed(2)}, 1.0, look.a), fade);
   // A lit dot stays clear however far it is
-  float clear = mix(clearness(-seen.z), 1.0, look.a > 0.5 ? fade * 0.8 : 0.0);
+  float clear = mix(clearness(-seen.z), 1.0, look.a * fade * 0.8);
   color = mix(background, isFocus ? focusColor : look.rgb, shown * clear);
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   fromCenter = corner * (radius + 4.0);
@@ -2767,8 +2835,9 @@ vec4 linkColor(vec4 plain, float depth) {
   int first = int(ends.x);
   int second = int(ends.y);
   bool isFocus = focus >= 0 && (first == focus || second == focus);
-  bool isLit = focus >= 0 ? isFocus : texelFetch(looks, texelOf(first), 0).a > 0.5 && texelFetch(looks, texelOf(second), 0).a > 0.5;
-  float shown = mix(1.0, isLit ? 1.0 : ${(GRAPH3D_FADED / 2).toFixed(3)}, fade);
+  float lit = isFocus ? 1.0 : 0.0;
+  if (focus < 0) lit = min(texelFetch(looks, texelOf(first), 0).a, texelFetch(looks, texelOf(second), 0).a);
+  float shown = mix(1.0, mix(${(GRAPH3D_FADED / 2).toFixed(3)}, 1.0, lit), fade);
   float strength = plain.a * ${GRAPH3D_LINE_OPACITY.toFixed(2)} * shown * clearness(depth);
   vec4 quiet = vec4(plain.rgb, strength);
   return isFocus ? mix(quiet, focusColor, fade) : quiet;
@@ -3402,7 +3471,7 @@ class Graph3dRenderer {
 
     this.places = new Float32Array(0); // 4 per dot: where it is drawn, and its radius
     this.goals = null; // 3 per dot: where the layout last put it
-    this.looks = new Uint8Array(0); // 4 per dot: color, and 255 while it is lit
+    this.looks = new Uint8Array(0); // 4 per dot: color, and how lit it is, 0 to 255
     this.generation = 0; // number of the last graph sent to the layout
     this.sentNodes = new Map(); // generation -> its nodes, in the order sent; dropped once a newer one answers
     this.haveLinksChanged = true;
@@ -3414,6 +3483,7 @@ class Graph3dRenderer {
     this.litSet = null; // every lit dot, or null for all
     this.litAbout = null; // the dot or file list set litSet was made for; null: make it again
     this.fade = 0; // 0: all dots clear, 1: only the lit ones
+    this.litShare = 1; // part of the way to lit or not lit a dot goes in this frame
     this.isFollowing = true; // the camera keeps the whole graph in view until it is used
     this.bounds = { center: [0, 0, 0], radius: 1000 };
     this.boundsAge = Infinity; // frames with moving dots since they were measured
@@ -3861,7 +3931,7 @@ class Graph3dRenderer {
       hasArrows: this.fShowArrow,
     });
     const areNamesFading = this.drawLabels(ms);
-    return areKeysDown || areDotsMoving || isCameraMoving || isFading || areNamesFading;
+    return areKeysDown || areDotsMoving || isCameraMoving || isFading || areNamesFading || this.haveLooksChanged;
   }
 
   drawLabels(ms) {
@@ -3941,7 +4011,8 @@ class Graph3dRenderer {
 
   /* What is lit: a hovered dot with its neighbours, else the dots lit from
      the file list, else all. The fade runs on after the pointer leaves, so
-     the dot it was about is kept until then. */
+     the dot it was about is kept until then. From the file list it is slower,
+     and going from one folder to the next, each dot fades on its own. */
   updateFocus(ms) {
     const focus = this.getHighlightNode();
     const isActive = focus !== null || this.litNodes !== null;
@@ -3960,7 +4031,10 @@ class Graph3dRenderer {
       this.haveLooksChanged = true;
     }
     const aim = isActive ? 1 : 0;
-    this.fade += (aim - this.fade) * glideShare(ms, 80);
+    const isFromList = this.focusNode === null;
+    // Before the fade starts, who is lit does not show yet
+    this.litShare = isFromList && this.fade > 0 ? glideShare(ms, GRAPH_LIST_FADE_MS) : 1;
+    this.fade += (aim - this.fade) * glideShare(ms, isFromList ? GRAPH_LIST_FADE_MS : 80);
     if (Math.abs(aim - this.fade) < 0.01) this.fade = aim;
     return this.fade !== aim || (!isActive && this.litSet !== null);
   }
@@ -3968,7 +4042,7 @@ class Graph3dRenderer {
   sendChanges() {
     if (this.haveLooksChanged) {
       this.haveLooksChanged = false;
-      const { looks, places, litSet } = this;
+      const { looks, places, litSet, litShare } = this;
       for (const node of this.nodes) {
         const at = node.index * 4;
         const { a, rgb } = node.getFillColor();
@@ -3977,7 +4051,11 @@ class Graph3dRenderer {
         looks[at] = mixed(16);
         looks[at + 1] = mixed(8);
         looks[at + 2] = mixed(0);
-        looks[at + 3] = litSet?.has(node) ? 255 : 0;
+        const aim = litSet?.has(node) ? 1 : 0;
+        node.litLevel += (aim - node.litLevel) * litShare;
+        if (Math.abs(aim - node.litLevel) < 0.01) node.litLevel = aim;
+        else this.haveLooksChanged = true; // it goes on in the next frame
+        looks[at + 3] = Math.round(node.litLevel * 255);
         places[at + 3] = node.getSize();
       }
       this.painterNeedsPlaces = true; // the sizes sit with the places

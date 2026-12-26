@@ -1,9 +1,9 @@
 {
   "id": "obsidian-3d-graph",
   "name": "3D Graph",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "minAppVersion": "1.5.0",
-  "description": "The graph view in 3D, smooth on thousands of notes, and file types with their own colors in the 2D and 3D graph. Version 1.1.6.",
+  "description": "The graph view in 3D, smooth on thousands of notes, and file types with their own colors in the 2D and 3D graph. Version 1.1.7.",
   "author": "Tudor Bularca",
   "isDesktopOnly": false
 }
