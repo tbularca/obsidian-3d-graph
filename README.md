@@ -6,7 +6,7 @@ It needs the core Graph view plugin. It works with or without [Interface Tweaks]
 
 ## The 3D graph
 
-It opens from the ribbon, from the button in the 2D graph's panel, or with the commands Open 3D graph and Open local 3D graph.
+It opens from the ribbon, or with the commands Open 3D graph and Open local 3D graph.
 
 The 3D graph is run by Obsidian's own graph engine, so it has the same panel and shares its settings with the 2D graph: filters, groups, display, forces, time-lapse, hover previews and the right-click menu. Only the zoom, and which parts of the panel are open, are each tab's own. With several global graphs open, 2D or 3D, a change in one shows in the others at once. The layout uses the forces of the 2D graph with a third axis.
 

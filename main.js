@@ -735,7 +735,7 @@ const GROUPS = [
         name: "3D graph",
         short: "The graph view in three dimensions, global and local.",
         desc: [
-          "Opens from the ribbon, a button in the 2D graph's panel, or the commands Open 3D graph and Open local 3D graph.",
+          "Opens from the ribbon, or with the commands Open 3D graph and Open local 3D graph.",
           "",
           "It has the panel of the 2D graph and shares its settings: filters, groups, display, forces, time-lapse.",
           "",
@@ -2105,7 +2105,7 @@ class GraphFileTypes {
    Graph3dPainter (WebGL), Graph3dLabels (names, on a 2D canvas above),
    Graph3dPointer (mouse and touch), Graph3dRenderer (joins them and answers
    the engine), SharedGraphOptions (one set of options for all global
-   graphs), Graph3dViews (view types, commands, buttons). */
+   graphs), Graph3dViews (view types, commands, ribbon icon). */
 
 /* The layout, run in a worker. It is written as one function because its
    source text is what the worker gets (Graph3dRenderer.startWorker): it may
@@ -4185,7 +4185,7 @@ function newGraphOptions(own, known, shared) {
   );
 }
 
-// The 3D graph as a tweak: its view types, commands, ribbon button, and the button in every 2D graph
+// The 3D graph as a tweak: its view types, commands and ribbon icon
 class Graph3dViews {
   constructor(plugin) {
     this.plugin = plugin;
@@ -4248,8 +4248,7 @@ class Graph3dViews {
     }
     this.isOn = true;
     this.ribbonEl = this.plugin.addRibbonIcon(GRAPH3D_ICON, "Open 3D graph", (event) => this.open(Keymap.isModEvent(event)));
-    this.layoutRef = workspace.on("layout-change", () => this.findGraphs());
-    this.addButtons();
+    this.layoutRef = workspace.on("layout-change", () => this.sharedOptions.findGraphs());
     this.sharedOptions.start();
     this.rebuildWaitingTabs();
   }
@@ -4266,12 +4265,6 @@ class Graph3dViews {
     this.ribbonEl.remove();
     this.plugin.app.workspace.offref(this.layoutRef);
     this.sharedOptions.stop();
-    for (const buttonEl of this.buttons()) buttonEl.remove();
-  }
-
-  findGraphs() {
-    this.addButtons();
-    this.sharedOptions.findGraphs();
   }
 
   // Tabs restored while the tweak was off show a message; now they can be graphs
@@ -4293,33 +4286,5 @@ class Graph3dViews {
     const { workspace } = this.plugin.app;
     const group = workspace.getMostRecentLeaf();
     await workspace.getLeaf("split", "vertical").setViewState({ type: GRAPH3D_TYPES.localgraph, active: true, group, state: { file: file.path } });
-  }
-
-  // Through the tabs, not the document: a popout window has its own
-  buttons() {
-    const { workspace } = this.plugin.app;
-    return Object.keys(GRAPH3D_TYPES)
-      .flatMap((type) => workspace.getLeavesOfType(type))
-      .map(({ view }) => graphEngineOf(view)?.controlsEl?.querySelector(".graph-3d-open"))
-      .filter(Boolean);
-  }
-
-  // A "3D" button in the panel of each open 2D graph
-  addButtons() {
-    const { workspace } = this.plugin.app;
-    for (const type of Object.keys(GRAPH3D_TYPES)) {
-      for (const { view } of workspace.getLeavesOfType(type)) {
-        const controlsEl = graphEngineOf(view)?.controlsEl;
-        if (!controlsEl || controlsEl.querySelector(".graph-3d-open")) continue;
-        const buttonEl = createDiv({ cls: "clickable-icon graph-controls-button graph-3d-button graph-3d-open" });
-        setIcon(buttonEl, GRAPH3D_ICON);
-        setTooltip(buttonEl, "Open in 3D", { placement: "left" });
-        buttonEl.addEventListener("click", (event) => {
-          if (type === "localgraph" && view.file) this.openLocal(view.file);
-          else this.open(Keymap.isModEvent(event) || "tab");
-        });
-        controlsEl.insertBefore(buttonEl, controlsEl.querySelector(".graph-control-section"));
-      }
-    }
   }
 }
