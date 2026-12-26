@@ -1,14 +1,6 @@
 /* 3D Graph (2026-12-26): Obsidian's graph in three dimensions, and
    file types in both graphs, each with a toggle in Settings > 3D Graph.
 
-   The File types tweak was the Graph group of Interface Tweaks 3.5.0; it
-   moved here the same day, and for one version (1.0.0) this plugin was
-   called Graph Tweaks. The settings framework and a few helpers are also in
-   our other plugins (obsidian-interface-tweaks, obsidian-md-minimap,
-   obsidian-vault-tweaks). Each works alone: such code is copied into each
-   between "// ---- shared: <name>" marker comments and kept identical,
-   which the vault's .verificare/plugin_shared_check.py checks.
-
    How a toggle works: a tweak's CSS is a <style> element, present in the
    page only while its toggle is on, and its code (GraphFileTypes,
    Graph3dViews) follows the toggle too. Turning it off or disabling the
@@ -48,7 +40,7 @@
    (1.1.0 -> 1.1.1). */
 const { Plugin, PluginSettingTab, Setting, Notice, debounce, setIcon, Modal, SearchComponent, setTooltip, ItemView, Keymap } = require("obsidian");
 
-// ---- shared: core-plugin (keep identical in obsidian-interface-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
+// ---- shared: core-plugin ----
 /* A core plugin, on. id = its key in .obsidian/core-plugins.json.
    app.internalPlugins.getEnabledPluginById returns the plugin only while it
    is on (internal, Obsidian 1.15.1 app.js). */
@@ -59,12 +51,12 @@ const corePlugin = (id, name) => ({
 });
 // ---- end shared: core-plugin ----
 
-// ---- shared: css-string (keep identical in obsidian-interface-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
+// ---- shared: css-string ----
 // A key as the inside of a double-quoted CSS string: a backslash or a quote would end it early
 const cssStringContent = (text) => text.replace(/[\\"]/g, "\\$&");
 // ---- end shared: css-string ----
 
-// ---- shared: window-frames (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
+// ---- shared: window-frames ----
 /* Popout windows (2026-12-01: a note in a popout kept a blank
    minimap). A tab dragged out or opened in a new window lives in another
    window, with its own rendering: frames, ResizeObserver and computed style
@@ -122,9 +114,9 @@ class WindowFrames {
 }
 // ---- end shared: window-frames ----
 
-// ---- shared: styled-tooltips (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
-/* Tooltips with a layout (2026-12-02): the word count's counts
-   (obsidian-interface-tweaks) and the settings' full explanations. A tooltip's text is plain (setText,
+// ---- shared: styled-tooltips ----
+/* Tooltips with a layout (2026-12-02), such as
+   the settings' full explanations. A tooltip's text is plain (setText,
    1.15.1 app.js), so its lines cannot be styled by CSS alone. A tooltip
    created with STYLED_TOOLTIP_CLASS (setTooltip's classes option) is
    rebuilt as one element per line: left-aligned, a block title (a line
@@ -136,9 +128,8 @@ class WindowFrames {
    the tooltip keeps the size Obsidian placed it by. Inline styles, so it
    needs no tweak's CSS to be on. Always on: only body's own children are
    watched (not its subtree, which would see every change in the app).
-   Each plugin of the split runs its own copy: the first one to see a
-   tooltip rebuilds it, and the others find no text left to rebuild
-   (styleTooltip), so they work alone and together. */
+   A tooltip already rebuilt has no text left to rebuild (styleTooltip),
+   so a second observer of this class leaves it alone. */
 const STYLED_TOOLTIP_CLASS = "interface-tweaks-styled-tooltip";
 
 class StyledTooltips {
@@ -195,10 +186,10 @@ class StyledTooltips {
 }
 // ---- end shared: styled-tooltips ----
 
-// ---- shared: settings-tab (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
-/* The settings framework, the same in each plugin of the split (2026-12-02, ticket #45): a tab row of groups, info buttons, the
-   reset-all modal, requirement lines. Each plugin defines, outside this
-   block, GROUPS (its settings), ITEMS and DEFAULTS (built from GROUPS)
+// ---- shared: settings-tab ----
+/* The settings framework (2026-12-02): a tab row of groups,
+   info buttons, the reset-all modal, requirement lines. Defined outside this
+   block: GROUPS (its settings), ITEMS and DEFAULTS (built from GROUPS)
    and RESET_ALL_TEXT (the warning in the reset-all modal); the tab reads
    plugin.settings, plugin.save() and plugin.manifest.name. */
 
@@ -931,7 +922,7 @@ module.exports = class Graph3dPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => this.apply());
   }
 
-  // ---- shared: plugin-settings (keep identical in obsidian-interface-tweaks, obsidian-md-minimap, obsidian-vault-tweaks, obsidian-3d-graph; .verificare/plugin_shared_check.py) ----
+  // ---- shared: plugin-settings ----
   // Add, refresh or remove the <style> element of every tweak that has CSS
   applyCss() {
     for (const item of ITEMS) {

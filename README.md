@@ -2,7 +2,7 @@
 
 An Obsidian plugin that shows the graph view in three dimensions, and gives each type of file its own color in the 2D and the 3D graph. Each of the two has its own toggle in Settings > 3D Graph; turning it off, or disabling the plugin, undoes it at once.
 
-It needs the core Graph view plugin. It works with or without [Interface Tweaks](../obsidian-interface-tweaks), [Markdown Minimap](../obsidian-md-minimap) and [Vault Tweaks](../obsidian-vault-tweaks).
+It needs the core Graph view plugin.
 
 ## The 3D graph
 
@@ -46,7 +46,7 @@ The command palette has 3D Graph: Toggle color groups, listed while a graph is o
 
 ## How it works
 
-It is explained in `main.js`, above `graph3dWorker`, `GRAPH_NOTE_KIND`, `GraphLineBatch` and each class. The plugin relies on Obsidian internals that are not public API. If an update renames them, the File types section does not appear and a 3D tab shows a message; the 2D graph works as without the plugin. Code shared with our other plugins sits between `// ---- shared: <name>` marker comments and is kept identical in every plugin that uses it.
+It is explained in `main.js`, above `graph3dWorker`, `GRAPH_NOTE_KIND`, `GraphLineBatch` and each class. The plugin relies on Obsidian internals that are not public API. If an update renames them, the File types section does not appear and a 3D tab shows a message; the 2D graph works as without the plugin.
 
 ## Install
 
@@ -54,10 +54,6 @@ It is explained in `main.js`, above `graph3dWorker`, `GRAPH_NOTE_KIND`, `GraphLi
 2. In Obsidian, open Settings > Community plugins and enable 3D Graph.
 
 The plugin has no build step: `main.js` is the source. Settings are saved by Obsidian in `data.json` next to it, which this repository does not track.
-
-## Upgrading from Graph Tweaks 1.0.0
-
-The plugin has a new id, so it starts from its defaults. To keep the choices, move `data.json` from the folder `obsidian-graph-tweaks` to `obsidian-3d-graph`, then delete the old folder.
 
 ## Where it is developed
 
