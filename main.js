@@ -2426,6 +2426,13 @@ const GRAPH3D_FADED = 0.12; // what stays of a dot or link that is not lit
 const GRAPH3D_FAR_FADE = 0.7; // how much of the color the farthest dots lose, as depth cue
 const GRAPH3D_LINE_OPACITY = 0.5; // links overlap much more in depth than on a plane
 const GRAPH3D_MAX_LABELS = 70;
+// Names are drawn into pictures at a few font sizes, each this many times the one before
+const GRAPH3D_LABEL_SIZE_STEP = Math.pow(2, 1 / 3);
+const GRAPH3D_LABEL_MAX_SIZE = 160; // canvas pixels; a picture is not drawn larger, only stretched, to save memory
+const GRAPH3D_LABEL_NEW_PER_FRAME = 8; // pictures drawn in one frame at most, so many new names do not stop the graph
+const GRAPH3D_LABEL_PICTURES = 3 * GRAPH3D_MAX_LABELS; // kept at once; the ones unused the longest go first
+const GRAPH3D_LABEL_RIM = 3; // canvas pixels, the line around the letters
+const GRAPH3D_LABEL_MEASURE_SIZE = 16; // font size the names are measured at
 // The font of the names in Obsidian's 2D graph (GraphNode.getTextStyle, 1.15.1 app.js), not the theme's
 const GRAPH3D_LABEL_FONT =
   'ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Inter", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Microsoft YaHei Light", sans-serif';
@@ -2439,6 +2446,12 @@ const GRAPH3D_REST = 0.05; // units: a glide shorter than this is over
 function graph3dLabelSize(dotSize, scale, isFocus) {
   const zoom = Math.sqrt(scale);
   return (14 + dotSize / 4) * (isFocus ? Math.max(1, zoom) : zoom);
+}
+
+// The font size a name's picture is drawn at: the first step not under the size it is shown at
+function graph3dPictureSize(size) {
+  const step = Math.ceil(Math.log(size) / Math.log(GRAPH3D_LABEL_SIZE_STEP));
+  return Math.min(GRAPH3D_LABEL_MAX_SIZE, Math.pow(GRAPH3D_LABEL_SIZE_STEP, step));
 }
 
 // The part of the way covered in `ms`, for a move that covers 63% of it every `slowness` ms
@@ -3004,12 +3017,18 @@ class Graph3dPainter {
 
 /* The names of the dots, on a 2D canvas over the graph. Names overlap badly
    in depth, so the nearest ones are placed first and one that would cover
-   another is left out; each fades in and out, so nothing blinks. */
+   another is left out; each fades in and out, so nothing blinks.
+   While one zooms or turns, every name changes size in every frame, and
+   the browser draws the letters again for each new font size: 33 to 67 ms
+   per frame with 70 names (measured 2026-12-26). So each name is drawn
+   once into a picture, which is then only moved and scaled. */
 class Graph3dLabels {
   constructor(canvas) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
     this.isEmpty = true;
+    this.pictures = new Map(); // node -> its picture (drawPicture), the last used at the end
+    this.newPictureCount = 0; // drawn in this frame
   }
 
   /* Draw the names for this frame; true while one is still fading.
@@ -3023,39 +3042,92 @@ class Graph3dLabels {
 
     const taken = []; // boxes already covered by a name
     let isFading = false;
+    this.newPictureCount = 0;
     const share = glideShare(look.ms, 90);
-    context.textAlign = "center";
-    context.textBaseline = "top";
-    context.lineJoin = "round";
     for (const { node, x, y, radius, scale, wanted } of candidates) {
       const isFocus = node === focus;
       const size = graph3dLabelSize(node.getSize(), scale, isFocus);
       const text = this.textOf(node, isFocus);
-      context.font = `${size}px ${GRAPH3D_LABEL_FONT}`;
       // Measured once and kept in font sizes; the hovered dot's uncut name is measured each time
-      if (!isFocus) node.labelWidth ??= context.measureText(text).width / size;
-      const width = isFocus ? context.measureText(text).width : node.labelWidth * size;
+      if (!isFocus) node.labelWidth ??= this.measure(text);
+      const width = (isFocus ? this.measure(text) : node.labelWidth) * size;
       const half = width / 2 + 4;
       const top = y + radius + 5;
       const box = [x - half, top, x + half, top + size * 1.2];
-      const isFree = isFocus || !taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
-      const aim = isFree && wanted > 0 && taken.length < GRAPH3D_MAX_LABELS ? wanted : 0;
+      const hasRoom = wanted > 0 && taken.length < GRAPH3D_MAX_LABELS;
+      const isFree = isFocus || (hasRoom && !taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]));
+      const aim = isFree && hasRoom ? wanted : 0;
       if (aim > 0) taken.push(box);
+      if (aim === 0 && node.labelOpacity === 0) continue;
+      // The hovered name is a single one and changes its text: drawn directly
+      const picture = isFocus ? null : this.pictureOf(node, text, graph3dPictureSize(size), look);
+      if (!isFocus && !picture?.isCurrent) isFading = true; // its turn comes in a later frame
+      if (!isFocus && !picture) continue;
       node.labelOpacity += (aim - node.labelOpacity) * (isFocus ? 1 : share);
       if (Math.abs(aim - node.labelOpacity) > 0.02) isFading = true;
       else node.labelOpacity = aim;
       if (node.labelOpacity <= 0.02) continue;
       this.isEmpty = false;
       context.globalAlpha = node.labelOpacity;
-      // A rim in the background's color keeps the name readable over links
-      context.lineWidth = 3;
-      context.strokeStyle = look.background;
-      context.strokeText(text, x, top);
-      context.fillStyle = look.textColor;
-      context.fillText(text, x, top);
+      if (isFocus) {
+        this.write(context, text, x, top, size, look);
+      } else {
+        const stretch = size / picture.size;
+        const { canvas: image, margin } = picture;
+        context.drawImage(image, x - (image.width / 2) * stretch, top - margin * stretch, image.width * stretch, image.height * stretch);
+      }
     }
     context.globalAlpha = 1;
     return isFading;
+  }
+
+  // The width of a text in font sizes
+  measure(text) {
+    this.context.font = `${GRAPH3D_LABEL_MEASURE_SIZE}px ${GRAPH3D_LABEL_FONT}`;
+    return this.context.measureText(text).width / GRAPH3D_LABEL_MEASURE_SIZE;
+  }
+
+  // Write a text centered on x, under top. look: { textColor, background }
+  write(context, text, x, top, size, look) {
+    context.font = `${size}px ${GRAPH3D_LABEL_FONT}`;
+    context.textAlign = "center";
+    context.textBaseline = "top";
+    context.lineJoin = "round";
+    // A rim in the background's color keeps the name readable over links
+    context.lineWidth = GRAPH3D_LABEL_RIM;
+    context.strokeStyle = look.background;
+    context.strokeText(text, x, top);
+    context.fillStyle = look.textColor;
+    context.fillText(text, x, top);
+  }
+
+  /* The picture of a dot's name. When this frame has already drawn its share
+     of new ones, the old picture (isCurrent false), or null without one. */
+  pictureOf(node, text, size, look) {
+    const old = this.pictures.get(node);
+    const state = [text, size, look.textColor, look.background].join("\n");
+    let picture = old;
+    if (old?.state !== state && this.newPictureCount < GRAPH3D_LABEL_NEW_PER_FRAME) {
+      this.newPictureCount += 1;
+      picture = this.drawPicture(old?.canvas ?? document.createElement("canvas"), text, size, node.labelWidth, look);
+      picture.state = state;
+    }
+    if (!picture) return null;
+    picture.isCurrent = picture.state === state;
+    this.pictures.delete(node); // so that it goes to the end
+    this.pictures.set(node, picture);
+    const [[longestUnused]] = this.pictures; // a Map gives its entries in the order they were added
+    if (this.pictures.size > GRAPH3D_LABEL_PICTURES) this.pictures.delete(longestUnused);
+    return picture;
+  }
+
+  // size: the font size, in pixels; margin: the room around the text, for its rim
+  drawPicture(canvas, text, size, widthInSizes, look) {
+    const margin = GRAPH3D_LABEL_RIM + 1;
+    canvas.width = Math.ceil(widthInSizes * size) + 2 * margin; // this also clears it
+    canvas.height = Math.ceil(size * 1.4) + 2 * margin; // 1.4: letters that go under the line, and emoji
+    this.write(canvas.getContext("2d"), text, canvas.width / 2, margin, size, look);
+    return { canvas, size, margin };
   }
 
   textOf(node, isWhole) {
