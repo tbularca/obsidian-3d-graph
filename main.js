@@ -2548,7 +2548,6 @@ void main() {
 const GRAPH3D_LINK_BODY = `${GRAPH3D_SHADER_HEAD}
 layout(location = 0) in uvec2 ends;
 uniform float lineWidth;
-uniform bool isFocusOnly;
 uniform vec4 lineColor;
 uniform vec4 focusColor;
 out vec4 color;
@@ -2852,8 +2851,8 @@ class Graph3dLabels {
       const isFocus = node === focus;
       const size = (GRAPH3D_LABEL_PX + (isFocus ? 2 : 0)) * look.pixelRatio;
       const text = this.textOf(node, isFocus);
-      context.font = `${isFocus ? 600 : 400} ${size}px ${look.font}`;
-      // Measured once and kept in font sizes; the hovered dot's bold, uncut name is measured each time
+      context.font = `${size}px ${look.font}`; // normal weight also on the hovered dot, as in the 2D graph
+      // Measured once and kept in font sizes; the hovered dot's uncut name is measured each time
       if (!isFocus) node.labelWidth ??= context.measureText(text).width / size;
       const width = isFocus ? context.measureText(text).width : node.labelWidth * size;
       const half = width / 2 + 4;
