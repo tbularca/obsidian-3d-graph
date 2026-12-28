@@ -2,6 +2,8 @@
 
 An Obsidian plugin that shows the graph view in three dimensions, and gives each type of file its own color in the 2D and the 3D graph. Each of the two has its own toggle in Settings > 3D Graph; turning it off, or disabling the plugin, undoes it at once.
 
+![The graph of a vault turning in three dimensions, its dots coloured by type of file](images/3d-graph.gif)
+
 It needs the core Graph view plugin.
 
 ## The 3D graph
