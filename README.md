@@ -156,7 +156,7 @@ The plugin is developed inside the vault, in `.obsidian/plugins/obsidian-3d-grap
 
 ## Credits
 
-The look of the settings pages is inspired by [Callout Studio](https://github.com/Callout-Studio/obsidian) by Niv Libovitch, released under the [BSD Zero Clause License (0BSD)](https://github.com/Callout-Studio/obsidian/blob/HEAD/LICENSE).
+The people and projects this plugin builds on are listed in [CREDITS.md](CREDITS.md).
 
 ## License
 
