@@ -108,7 +108,7 @@ The panel of both graphs has a File types section, and the File types page of th
 <details>
 <summary><b>More about colors, types and GPU link rendering</b></summary>
 
-**Colors.** The window previews a color in light and dark mode, and the open graphs show it while you pick; Cancel takes it back. Less strength makes the dots see-through in the 2D graph and fades them into the background in the 3D graph. Notes, tags and missing notes start in the theme's own color.
+**Colors.** The window previews a color in light and dark mode, and the open graphs show it while you pick; Cancel takes it back. While a typed color is not valid, Save is dimmed; pressing it takes you to the field, which says what is wrong. Less strength makes the dots see-through in the 2D graph and fades them into the background in the 3D graph. Notes, tags and missing notes start in the theme's own color.
 
 **Your own types.** The window of Add file type previews the new dots in light and dark mode, and nothing changes until you save. The pencil in a type's row opens it again, and the bin removes it. The common types have both too, except notes, other files, tags and missing notes.
 
@@ -122,7 +122,7 @@ Reset, in the panel or in the settings, brings every choice back to its default,
 
 The commands are Open 3D graph, Open local 3D graph and Toggle color groups, which is listed while a graph is open.
 
-The page Commands and shortcuts lists them, each with its shortcut, a button that opens Obsidian's Hotkeys settings at that command, and a switch. A command switched off leaves the command palette and its shortcut does nothing; switched on again, it has its shortcut back.
+The page Commands and shortcuts lists them, each with its shortcut, a button that opens Obsidian's Hotkeys settings at that command, and a switch. A command switched off leaves the command palette and its shortcut does nothing; switched on again, it has its shortcut back. While a command is off, the button to its hotkey is locked and dimmed.
 
 ## Reset and backup
 
