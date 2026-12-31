@@ -2954,7 +2954,10 @@ class GraphSample {
     // would go to the next line
     // On mobile its name can be wider than the ribbon itself
     const ribbonWidth = Platform.isMobile ? Math.ceil(this.ribbonEl.parentElement.getBoundingClientRect().width) : GRAPH_SAMPLE_RIBBON_WIDTH;
-    const room = Math.floor((this.el.clientWidth - ribbonWidth) / pictureCount - gap);
+    // Not clientWidth: it is rounded to whole px, up as well, and on a screen
+    // scaled to 175% that sent the 3D picture to the next line
+    const rowWidth = this.el.getBoundingClientRect().width;
+    const room = Math.floor((rowWidth - ribbonWidth) / pictureCount - gap);
     const smallWidth = Math.min(GRAPH_SAMPLE_SMALL_WIDTH_MAX, room);
     // On a narrow page a little less wide, so they stay beside each other also
     // at full size
