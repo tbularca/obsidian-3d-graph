@@ -61,7 +61,7 @@ The panel has two more buttons: show the whole graph, and fly to the open note. 
   </picture>
 </p>
 
-These settings are for the 3D graph only, on the Graph page of the plugin's settings. Open graphs follow them at once, and so does the example at the top of the page, which stays in view in a smaller version while you scroll (in a low window it scrolls away). It plays a short move at the new speed when you change one of the two speeds, and has the ribbon button beside it.
+These settings are for the 3D graph only, on the Graph page of the plugin's settings. Open graphs follow them at once, and so does the example at the top of the page, which stays in view in a smaller version while you scroll (in a low window it scrolls away). On a phone or tablet it takes that smaller size in one step. It plays a short move at the new speed when you change one of the two speeds, and has the ribbon button beside it.
 
 <details>
 <summary><b>All settings of the 3D graph</b></summary>
